@@ -188,6 +188,20 @@ export async function startTestServer() {
     },
     // A book that's in the world but in none of its smaller series is linked to the world's own
     // record, which then loads as an ordinary series (like Sartorias-deles).
+    // The same series again under a translation's name in another script, with one of the
+    // reader's books linked to it (like 死亡之門 and The Death Gate Cycle).
+    addForeignDuplicateSeries: function () {
+      library.series["hardcover-109"] = {
+        seriesKey: "hardcover-109", name: "灯塔传奇", author: "Ada Finch", status: "ongoing", lastCheckedAt: "2026-11-01T00:00:00.000Z",
+        books: [
+          { position: 1, title: "Le Gardien du Phare", releaseDate: "2019-01-15" },
+          { position: 2, title: "Marea y Brasa", releaseDate: "2020-01-15" },
+          { position: 3, title: "Sal y Estrellas", releaseDate: "2021-01-15" },
+          { position: 4, title: "La Cloche Noyée", releaseDate: "2022-01-15" }
+        ]
+      };
+      library.books.find((book) => book.key === "tide-ember-finch").link = { seriesKey: "hardcover-109", position: 2, version: 2 };
+    },
     renameWorld: function (newName) {
       library.series["hardcover-200"].name = newName;
       ["hardcover-201", "hardcover-202"].forEach(function (seriesKey) {

@@ -175,3 +175,14 @@ test("a world's name leaves off Hardcover's ordering note", async function (cont
     assert.equal(worldPlate.trim(), "Kingdom of Wells");
   });
 });
+
+test("a copy of a series under a translated name is merged into the English series", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.addForeignDuplicateSeries();
+    await openApp(page, suite);
+    const plates = await page.$$eval(".cubby .plate-name", (names) => names.map((name) => name.textContent.trim()));
+    assert.ok(!plates.includes("灯塔传奇"), "the translated copy doesn't get its own bookcase");
+    const tideSpine = '.spine[data-open-series="hardcover-101"][data-position="2"]';
+    assert.ok(await page.$eval(tideSpine, (spine) => spine.classList.contains("read")), "your book shows as read in the English series");
+  });
+});

@@ -477,12 +477,60 @@ function fillMissingAuthors(seriesRecords, books) {
   return seriesRecords;
 }
 
+// Hardcover sometimes has the same series twice: once under its English name, and once under a
+// translation's name in another script (The Death Gate Cycle and 死亡之門). If a book got linked
+// to the translated copy, the series showed up twice. The copy with a non-Latin name is dropped
+// when the same author has a Latin-named series with the same numbered books, and your books in
+// it move to that series at the same number.
+function mergeForeignDuplicateSeries(seriesRecords, books) {
+  const records = Object.values(seriesRecords).filter(function (seriesRecord) {
+    return Array.isArray(seriesRecord.books) && !seriesRecord.isUniverse;
+  });
+  const authorKey = function (seriesRecord) {
+    return String(seriesRecord.author || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  };
+  const positionsOf = function (seriesRecord) {
+    return new Set(seriesRecord.books.map(function (seriesBook) {
+      return String(seriesBook.position);
+    }));
+  };
+  records.forEach(function (foreignRecord) {
+    if (LATIN_TITLE.test(foreignRecord.name || "") || !authorKey(foreignRecord)) {
+      return;
+    }
+    const foreignPositions = positionsOf(foreignRecord);
+    const match = records.find(function (candidate) {
+      if (candidate === foreignRecord || !LATIN_TITLE.test(candidate.name || "") || authorKey(candidate) !== authorKey(foreignRecord)) {
+        return false;
+      }
+      const candidatePositions = positionsOf(candidate);
+      let shared = 0;
+      foreignPositions.forEach(function (position) {
+        if (candidatePositions.has(position)) {
+          shared = shared + 1;
+        }
+      });
+      return foreignPositions.size > 0 && shared / foreignPositions.size >= 0.8;
+    });
+    if (!match) {
+      return;
+    }
+    books.forEach(function (book) {
+      if (book.link && book.link.seriesKey === foreignRecord.seriesKey) {
+        book.link = Object.assign({}, book.link, { seriesKey: match.seriesKey, universeKey: match.universeKey || null });
+      }
+    });
+    delete seriesRecords[foreignRecord.seriesKey];
+  });
+  return seriesRecords;
+}
+
 async function loadLibrary() {
   const payload = await api("library");
   state.books = payload.books || [];
   state.libraries = payload.libraries || [];
   state.seriesStates = payload.seriesStates || {};
-  state.series = fillMissingAuthors(hideOtherLanguageBooks(payload.series || {}), payload.books || []);
+  state.series = mergeForeignDuplicateSeries(fillMissingAuthors(hideOtherLanguageBooks(payload.series || {}), state.books), state.books);
   state.manualMarks = payload.manualMarks || {};
   state.formatMarks = payload.formatMarks || {};
   state.seriesFinished = payload.seriesFinished || {};
