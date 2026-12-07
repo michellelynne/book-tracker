@@ -151,3 +151,27 @@ test("search works in the list view and in Next up", async function (context) {
     assert.doesNotMatch(await page.textContent("#library"), /Lantern/);
   });
 });
+
+test("books linked to a world itself join the world's bookcase instead of a second one", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.linkBookToWorldItself();
+    await openApp(page, suite);
+    const plates = await page.$$eval(".cubby .plate-name", (names) => names.map((name) => name.textContent.trim()));
+    assert.equal(plates.filter((name) => name.startsWith("Kingdom of Wells")).length, 1, "one bookcase for the world");
+    const worldCubby = page.locator(".world-cubby").filter({ has: page.locator('.name-plate[data-open-series="hardcover-200"]') });
+    const titles = await worldCubby.locator(".spine .visually-hidden").allTextContents();
+    assert.equal(titles.filter((title) => title.startsWith("A Tale Apart")).length, 1, "the leftover book is in the world's bookcase once");
+    assert.equal(titles.filter((title) => title.startsWith("The Gate at Dawn")).length, 1, "books already in a series aren't repeated");
+    assert.match(await worldCubby.locator(".plate-author").textContent(), /Other books in this world/);
+    assert.match(await worldCubby.locator(".plate-eyebrow").textContent(), /A world of 2 series/, "the leftover books aren't counted as a series");
+  });
+});
+
+test("a world's name leaves off Hardcover's ordering note", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.renameWorld("Kingdom of Wells (Timeline Order)");
+    await openApp(page, suite);
+    const worldPlate = await page.textContent('.world-cubby .name-plate[data-open-series="hardcover-200"] .plate-name');
+    assert.equal(worldPlate.trim(), "Kingdom of Wells");
+  });
+});

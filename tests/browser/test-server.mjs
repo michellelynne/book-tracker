@@ -186,6 +186,20 @@ export async function startTestServer() {
       serverState.restoreCalls = 0;
       calls.length = 0;
     },
+    // A book that's in the world but in none of its smaller series is linked to the world's own
+    // record, which then loads as an ordinary series (like Sartorias-deles).
+    renameWorld: function (newName) {
+      library.series["hardcover-200"].name = newName;
+      ["hardcover-201", "hardcover-202"].forEach(function (seriesKey) {
+        library.series[seriesKey].universeName = newName;
+      });
+    },
+    linkBookToWorldItself: function () {
+      const world = library.series["hardcover-200"];
+      delete world.isUniverse;
+      world.books = world.books.concat([{ position: 7, title: "A Tale Apart", releaseDate: "2018-03-01" }]);
+      library.books.push({ key: "tale-apart-wells", title: "A Tale Apart", author: "Cara Wells", isbns: [], formats: ["ebook"], lastDate: "2021-03-01", link: { seriesKey: "hardcover-200", position: 7, version: 2 } });
+    },
     // For tests of a brand-new account: no books yet.
     emptyLibrary: function () {
       library.books = [];

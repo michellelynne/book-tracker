@@ -836,27 +836,82 @@ function sortSeries(items, index) {
 
 // Keeps the sorted order, but pulls series from the same world (Valdemar's trilogies) together,
 // at the spot where the world's first series appears.
-function groupIntoWorlds(sortedItems) {
+// A world's name without Hardcover's ordering note: "Sartorias-deles (Timeline Order)" shows
+// as "Sartorias-deles".
+function worldDisplayName(name) {
+  return String(name || "").replace(/\s*\((?:publication|timeline|chronological|reading|story|internal)?\s*order\)\s*$/i, "").trim() || String(name || "");
+}
+
+// How many series a world group holds, not counting its "Other books in this world".
+function worldSeriesCount(group) {
+  return group.items.filter(function (item) {
+    return !item.record.worldItself;
+  }).length;
+}
+
+// Series in a world (like Valdemar) share one group. Some books belong to the world but to none
+// of its smaller series; they're linked to the world's own record, which then shows up as a
+// series too. That record joins its world's group holding only those leftover books, instead of
+// getting a second cubby that repeats every book in the world.
+function groupIntoWorlds(sortedItems, index) {
   const groups = [];
   const groupsByWorld = {};
+  const worldKeys = new Set();
   sortedItems.forEach(function (item) {
+    if (item.record.universeKey) {
+      worldKeys.add(item.record.universeKey);
+    }
+  });
+  const groupFor = function (worldKey, worldName) {
+    if (!groupsByWorld[worldKey]) {
+      groupsByWorld[worldKey] = { worldKey: worldKey, worldName: worldDisplayName(worldName), items: [] };
+      groups.push(groupsByWorld[worldKey]);
+    }
+    return groupsByWorld[worldKey];
+  };
+  const worldItselfItems = [];
+  sortedItems.forEach(function (item) {
+    if (worldKeys.has(item.record.seriesKey)) {
+      worldItselfItems.push(item);
+      groupFor(item.record.seriesKey, item.record.name);
+      return;
+    }
     const worldKey = item.record.universeKey;
     if (!worldKey) {
       groups.push({ items: [item] });
       return;
     }
-    if (!groupsByWorld[worldKey]) {
-      groupsByWorld[worldKey] = { worldKey: worldKey, worldName: item.record.universeName, items: [] };
-      groups.push(groupsByWorld[worldKey]);
+    groupFor(worldKey, item.record.universeName).items.push(item);
+  });
+  // The world's own record keeps only books no smaller series on the shelf already holds.
+  worldItselfItems.forEach(function (item) {
+    const group = groupsByWorld[item.record.seriesKey];
+    const titlesInSeries = new Set();
+    group.items.forEach(function (seriesItem) {
+      seriesItem.record.books.forEach(function (seriesBook) {
+        titlesInSeries.add(normalizeTitle(seriesBook.title));
+      });
+    });
+    const otherBooks = item.record.books.filter(function (seriesBook) {
+      return !titlesInSeries.has(normalizeTitle(seriesBook.title));
+    });
+    if (!otherBooks.length) {
+      return;
     }
-    groupsByWorld[worldKey].items.push(item);
+    const otherRecord = Object.assign({}, item.record, { books: otherBooks, name: "Other books in this world", worldItself: true });
+    group.items.push(Object.assign({}, item, {
+      record: otherRecord,
+      summary: index ? seriesSummary(otherRecord, index) : item.summary
+    }));
   });
   groups.forEach(function (group) {
     if (group.worldKey && group.items.length === 1) {
       group.single = true;
     }
   });
-  return groups;
+  return groups.filter(function (group) {
+    return group.items.length;
+  });
 }
 
 /* ---------- Signed out: request an alpha invite ---------- */
@@ -1136,7 +1191,7 @@ function render() {
   } else {
     const statusRank = { ready: 0, coming: 1, waiting: 2, finished: 3 };
     const buckets = { ready: [], coming: [], waiting: [], finished: [] };
-    groupIntoWorlds(visible).forEach(function (group) {
+    groupIntoWorlds(visible, index).forEach(function (group) {
       let bestStatus = "finished";
       group.items.forEach(function (item) {
         const itemStatus = seriesStatusGroup(item);
@@ -1622,7 +1677,7 @@ function listGroupHtml(group, index) {
     '<li class="list-world"><button class="list-world-name" data-open-series="' + escapeHtml(group.worldKey) + '">' +
     plateCoverHtml(worldCoverRecords(group), index, "list-cover") +
     '<span class="list-text">' + escapeHtml(group.worldName || (worldRecord ? worldRecord.name : "")) +
-    '<span class="list-world-note">A world of ' + group.items.length + " series</span></span></button>" +
+    '<span class="list-world-note">A world of ' + worldSeriesCount(group) + " series</span></span></button>" +
     '<ul class="series-list-view">' + rows + "</ul></li>"
   );
 }
@@ -1927,7 +1982,7 @@ function worldCubbyHtml(group, index) {
     '<button class="name-plate" data-open-series="' + escapeHtml(group.worldKey) + '">' +
     plateCoverHtml(worldCoverRecords(group), index) +
     '<span class="plate-text">' +
-    '<span class="plate-eyebrow">A world of ' + group.items.length + " series</span>" +
+    '<span class="plate-eyebrow">A world of ' + worldSeriesCount(group) + " series</span>" +
     '<span class="plate-name">' + escapeHtml(group.worldName || (worldRecord ? worldRecord.name : "")) + "</span>" +
     '<span class="plate-author">' + escapeHtml(seriesNames.join(" \u00b7 ")) + "</span>" +
     '<span class="plate-status ' + (hasNew ? "new" : "done") + '">' + plateStatus + "</span></span></button>" +
@@ -2404,7 +2459,7 @@ async function openWorldSheet(worldKey) {
   }
   if (!worldRecord.structure || !worldRecord.language) {
     openSheet(
-      "<h3>" + escapeHtml(worldRecord.name) + "</h3>" +
+      "<h3>" + escapeHtml(worldDisplayName(worldRecord.name)) + "</h3>" +
       '<p class="note" role="status">Sorting ' + worldRecord.books.length + " books into their series. This takes a few seconds the first time.</p>"
     );
     try {
@@ -2537,7 +2592,7 @@ async function openWorldSheet(worldKey) {
   openSheet(
     '<div class="series-hero tone-' + look.tone + '">' +
     '<span class="book-eyebrow">A world of ' + (seriesCount ? seriesCount + " series · " : "") + worldRecord.books.length + " books</span>" +
-    '<h3 class="book-title">' + escapeHtml(worldRecord.name) + "</h3>" +
+    '<h3 class="book-title">' + escapeHtml(worldDisplayName(worldRecord.name)) + "</h3>" +
     '<div class="book-author">' + escapeHtml(worldRecord.author || "") + "</div>" +
     '<div class="series-progress"><div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + readPercent + '" aria-label="Read ' + totalRead + " of " + worldRecord.books.length + '"><div style="width:' + readPercent + '%"></div></div>' +
     '<span class="progress-label">' + totalRead + " of " + worldRecord.books.length + " read</span></div>" +
