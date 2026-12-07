@@ -10,7 +10,9 @@
     "audit": "npm audit --audit-level=high --omit=dev",
     "test:accessibility": "node --test tests/accessibility.test.mjs",
     "test:browser": "node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./tests/browser/html-reporter.mjs --test-reporter-destination=stdout tests/browser/*.test.mjs",
-    "test:all": "npm test && npm run test:browser"
+    "test:all": "npm test && npm run test:browser",
+    "prepare": "git config core.hooksPath .githooks || true",
+    "check-tests": "node scripts/check-test-count.mjs"
   },
   "dependencies": {
     "@netlify/blobs": "^11.1.9"

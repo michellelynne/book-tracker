@@ -74,6 +74,17 @@ Edit the `schedule` line in `netlify.toml` (for example `@daily`, `@weekly`, or 
 
 Run only the accessibility scan with `npm run test:accessibility`.
 
+`npm run test:browser` runs the browser tests: the real pages in Chrome against a stand-in server with a made-up library (`tests/browser`). They cover the shelves, book and series pages, worlds, sorting, Settings, imports, restore, the signed-out alpha form and the admin requests list. The report, with a screenshot of any failure, is `test-reports/browser/index.html`. `npm run test:all` runs everything.
+
+### Tests run on every push
+
+`npm install` turns on the pre-push hook (`.githooks/pre-push`; or once by hand: `git config core.hooksPath .githooks`). Every `git push` then:
+
+1. Checks that the branch has at least as many tests as `origin/main` (`npm run check-tests`), and names any that went missing. No test is removed without Michelle agreeing first; when she has, push with `ALLOW_FEWER_TESTS=1 git push`.
+2. Runs `npm run test:all` and stops the push if anything fails.
+
+To push anyway (for example a work-in-progress branch): `git push --no-verify`.
+
 ## Accessibility
 
 - Shelves and List layouts; List view is plain horizontal text with large tap targets.
