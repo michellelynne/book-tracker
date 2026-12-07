@@ -1083,3 +1083,5 @@ html[data-theme="dark"] .form-error { color: #ff9a9a; }
 .request-note { margin: 8px 0 0; white-space: pre-wrap; }
 .already-invited { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; font: 700 18px/1.3 var(--font-body); color: var(--ink); margin: 18px 0 0; }
 .already-invited .secondary { min-height: 44px; padding: 8px 22px; font-size: 16px; }
+/* Keep the previous and next book buttons clear of the close button in the corner */
+.sheet .book-nav { padding-right: 52px; }
