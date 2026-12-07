@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Help and FAQ | Sequel Keeper</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Josefin+Sans:wght@600;700&family=Lato:ital,wght@0,400;0,700;1,400&family=Montserrat:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/theme.js"></script>
+</head>
+<body>
+  <div class="brand-strip" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+  <header>
+    <h1><a href="/" class="home-link">Sequel Keeper</a></h1>
+    <div class="tagline">Help and FAQ</div>
+  </header>
+  <main class="prose">
+
+    <nav class="toc" aria-label="On this page">
+      <a href="#import">Import your reading history</a>
+      <a href="#libby-library">Set your Libby library</a>
+      <a href="#shelves">Reading your shelves</a>
+      <a href="#marking">Marking books and series</a>
+      <a href="#views">Shelves, list and easier reading</a>
+      <a href="#next-up">Next up, filters and sorting</a>
+      <a href="#backups">Backups and moving your data</a>
+      <a href="#faq">Questions</a>
+    </nav>
+
+    <section id="what">
+      <h2>What Sequel Keeper does</h2>
+      <p>Sequel Keeper takes the books you've read, sorts them into series, and shows you which series have a next book waiting, which have one on the way, and which you've finished. It keeps the series up to date, so you'll know when there's a new book.</p>
+    </section>
+
+    <section id="import">
+      <h2>Import your reading history</h2>
+      <p>Importing takes two steps: download an export file from the app you track your reading in, then upload it here. You can import from any of these apps, as many times as you like. Each import only adds what's new, and never changes the books you've marked or the choices you've made.</p>
+      <p>Only books you've finished are imported. To-read and currently-reading books are skipped.</p>
+
+      <h3>Step 1: download your file</h3>
+
+      <h4>From Libby</h4>
+      <p>Libby offers three export types. Sequel Keeper needs <strong>Data</strong>, the JSON file, because it's the only one that says whether each book was an ebook or an audiobook. The Spreadsheet and Table exports won't upload.</p>
+      <ol>
+        <li>Open Libby on your phone, or go to <a href="https://libbyapp.com" target="_blank" rel="noopener">libbyapp.com</a>.</li>
+        <li>Tap <strong>Shelf</strong> at the bottom, then <strong>Timeline</strong> at the top.</li>
+        <li>Tap <strong>Actions</strong>, then <strong>Export Timeline</strong>.</li>
+        <li>Choose <strong>Data</strong>. It opens as a page of text: save it with your browser's Save or Share button. The file name ends in <strong>.json</strong>.</li>
+      </ol>
+      <p class="note">If you filtered your timeline, only what's showing gets exported. Clear the filters first to export everything. Libby only keeps what you've borrowed since you started using the Libby app.</p>
+
+      <h4>From Goodreads</h4>
+      <ol>
+        <li>Sign in at <a href="https://www.goodreads.com" target="_blank" rel="noopener">goodreads.com</a> on a computer. The export isn't in the Goodreads phone app.</li>
+        <li>Click <strong>My Books</strong> at the top.</li>
+        <li>In the left sidebar, near the bottom, click <strong>Import and export</strong>.</li>
+        <li>Click <strong>Export Library</strong>. When it's ready, a link with today's date appears. Click it to download the CSV file.</li>
+      </ol>
+
+      <h4>From StoryGraph</h4>
+      <ol>
+        <li>Sign in at <a href="https://app.thestorygraph.com" target="_blank" rel="noopener">thestorygraph.com</a>.</li>
+        <li>Open your profile, then <strong>Manage Account</strong>.</li>
+        <li>Scroll to <strong>Export your StoryGraph data</strong> and click <strong>Export</strong>.</li>
+        <li>StoryGraph emails you a download link. Download the CSV from that email.</li>
+      </ol>
+
+      <h3>Step 2: upload it here</h3>
+      <ol>
+        <li>Sign in to Sequel Keeper and tap the <strong>+</strong> button next to the tabs.</li>
+        <li>Drag the file you downloaded onto the import box, or tap the box and pick the file. Sequel Keeper works out which app it came from.</li>
+        <li>A progress bar at the top of your shelves shows how many books are left, and says when it's done. You can keep browsing while it runs. A large library can take 20 to 40 minutes the first time, because the series service only allows a set number of lookups a minute. If you close the page, it picks up where it stopped the next time you open Sequel Keeper.</li>
+      </ol>
+    </section>
+
+    <section id="libby-library">
+      <h2>Set your Libby library</h2>
+      <p>The <strong>Find in Libby</strong> buttons open a search at your library, so Sequel Keeper needs to know which one. Until you set it, those buttons say <strong>Set up Libby</strong>.</p>
+      <ol>
+        <li>Go to <a href="https://libbyapp.com" target="_blank" rel="noopener">libbyapp.com</a> and open your library.</li>
+        <li>Look at the address bar. Copy the short name after <strong>/library/</strong>. For the New York Public Library that's <strong>nypl</strong>.</li>
+        <li>In Sequel Keeper, tap <strong>+</strong>, paste it under <strong>Your Libby library</strong>, and tap <strong>Save</strong>. Separate more than one library with commas. The first one is used for searches.</li>
+      </ol>
+    </section>
+
+    <section id="shelves">
+      <h2>Reading your shelves</h2>
+      <p>Each series sits in its own cubby, and cubbies are grouped into four bookcases. The key at the top of your shelves uses the same colors, and tapping a color shows only that bookcase.</p>
+      <dl class="key-list">
+        <div><dt><span class="key-swatch key-ready" aria-hidden="true"></span>Ready to read</dt><dd>There's a book out now that you haven't read.</dd></div>
+        <div><dt><span class="key-swatch key-coming" aria-hidden="true"></span>Coming soon</dt><dd>You're caught up, and the next book has been announced.</dd></div>
+        <div><dt><span class="key-swatch key-waiting" aria-hidden="true"></span>Waiting for more</dt><dd>You're caught up on a series that isn't finished, and nothing new has been announced yet.</dd></div>
+        <div><dt><span class="key-swatch key-finished" aria-hidden="true"></span>Finished series</dt><dd>The series is complete and you've read all of it.</dd></div>
+      </dl>
+      <h3>On the spines</h3>
+      <ul>
+        <li><strong>A small navy tab on top</strong> means you haven't read that book yet.</li>
+        <li><strong>A faded spine</strong> means you've read it.</li>
+        <li><strong>A dashed outline</strong> is a book that's been announced but isn't out yet, with its release month.</li>
+        <li>Every series by the same author shares one spine color (sage, slate blue or dusty rose), and each series has its own spine design, so you can spot an author and a series at a glance.</li>
+        <li>Hover over a book, or tab to it, to see its full title. On a phone, tap a book to see the whole series.</li>
+      </ul>
+      <h3>Worlds with several series</h3>
+      <p>Some authors write several series in one world, like Mercedes Lackey's Valdemar. Those share one wide cubby, with a small bookend between each series. Tap the world's name for its full reading order.</p>
+    </section>
+
+    <section id="views">
+      <h2>Shelves or a list</h2>
+      <p>Use the <strong>Shelves</strong> and <strong>List</strong> buttons above your series to switch views. Shelves shows each series as a cubby of books. List shows each series as a row with its name, how many you've read, how many are left, and the next book, in larger, plain text. Your choice is saved.</p>
+      <h3>Making things easier to read</h3>
+      <ul>
+        <li><strong>Book size</strong> (in Filter and sort, or Settings) makes the books and their text bigger on the shelves.</li>
+        <li><strong>Dark mode</strong> is in the header and in Settings. Until you choose, it follows your device.</li>
+        <li>Your browser's zoom works everywhere too.</li>
+        <li>If your device is set to reduce motion, books don't move when you point at them.</li>
+      </ul>
+      <h3>Using a keyboard</h3>
+      <ul>
+        <li><strong>Tab</strong> moves between controls. Each shelf is one stop: use the <strong>arrow keys</strong> to move between its books, and <strong>Home</strong> or <strong>End</strong> for the first or last book.</li>
+        <li><strong>Enter</strong> opens a book or series. <strong>Escape</strong> closes it and returns you to where you were.</li>
+        <li>In a book's details, the <strong>left and right arrow keys</strong> go to the previous or next book.</li>
+        <li>At the top of each bookcase, a <strong>Skip to</strong> link appears when you tab to it, to jump to the next bookcase.</li>
+      </ul>
+    </section>
+
+    <section id="marking">
+      <h2>Marking books and series</h2>
+      <p>Read a book that isn't in your imports? Tap any book to open its series, then:</p>
+      <ul>
+        <li><strong>Mark read</strong> or <strong>Mark not read</strong> for one book.</li>
+        <li><strong>Mark books before this as read</strong> marks every unread book before that one, and leaves that book as it is.</li>
+        <li><strong>Mark series finished</strong> when a series is over but isn't listed as complete, or <strong>Not finished, more to come</strong> when it is.</li>
+        <li><strong>Turn off alerts</strong> and <strong>Turn on alerts</strong>: with alerts off, a series stays on your shelves but doesn't send alerts.</li>
+        <li><strong>Archive series</strong> and <strong>Remove from archive</strong>: archived series move to the Archive tab and stay there, even when you import again, until you remove them from the archive.</li>
+      </ul>
+      <p>Anything you set by hand always wins. Later imports and backups never change it.</p>
+    </section>
+
+    <section id="next-up">
+      <h2>Next up, filters and sorting</h2>
+      <ul>
+        <li><strong>Next up</strong> lists the next book that's already out in each series you're watching. If you've read 4 of 6, it shows book 5. Filter it by books or audiobooks, copy the list, or mark one as already read.</li>
+        <li><strong>Filter and sort</strong>, above your series, holds the genre filter, the I read choice, Sort by and Book size. It shows how many filters are on, and Clear filters and sort resets them.</li>
+        <li><strong>I read</strong> (Books, Audiobooks, or both) shows only series you read in that format, and picks which store buttons appear. Series with no format on record always show.</li>
+        <li><strong>Sort by</strong> orders your cubbies by most to read, series name, author's last name, recently read, next release, or closest to finished.</li>
+      </ul>
+    </section>
+
+    <section id="backups">
+      <h2>Backups and moving your data</h2>
+      <p>Tap <strong>+</strong>, then <strong>Download a backup</strong>. The file holds your books, series, marks and choices. <strong>Restore from a backup</strong> adds it back, here or on another copy of Sequel Keeper. Like imports, a restore never overwrites anything you've set by hand.</p>
+    </section>
+
+    <section id="faq">
+      <h2>Questions</h2>
+      <h3>Which Libby export should I choose?</h3>
+      <p><strong>Data</strong>, the JSON file. Libby's Spreadsheet (CSV) and Table exports leave out whether each loan was an ebook or an audiobook, so Sequel Keeper asks for the Data export instead. Goodreads and StoryGraph use their regular CSV exports. <a href="#import">See the steps</a>.</p>
+      <h3>A book is in the wrong series, or missing</h3>
+      <p>Series come from Hardcover, a community book database. If a match is wrong, mark the right books by hand. If a book wasn't found, it shows up with your standalone books.</p>
+      <h3>I see books in another language</h3>
+      <p>Sequel Keeper shows English editions for now. Series are refreshed in English over time. If one still shows another language after a week, let us know.</p>
+      <h3>Will I get alerts about new books?</h3>
+      <p>Your shelves already show new and announced books. Email alerts and notification settings are on the way.</p>
+      <h3>Can Sequel Keeper place a library hold for me?</h3>
+      <p>Not yet. Find in Libby takes you to the book at your library so you can place the hold in one tap.</p>
+      <h3>Does Sequel Keeper earn money from store links?</h3>
+      <p>Yes, from Amazon. The Kindle and Amazon print buttons are affiliate links: as an Amazon Associate, Sequel Keeper earns a small commission from qualifying purchases, at no extra cost to you. The Barnes &amp; Noble, Bookshop.org and Libro.fm buttons are plain links. Borrowing from your library through Libby is always free.</p>
+      <h3>Why do I only see some store buttons?</h3>
+      <p>The <strong>I read</strong> switch under the key decides. <strong>Books</strong> shows Kindle, Amazon print, Barnes &amp; Noble and Bookshop.org. <strong>Audiobooks</strong> shows Libro.fm. <strong>Books and audiobooks</strong> shows both, in separate rows labeled Book and Audiobook. Find in Libby is always there.</p>
+      <h3>What happens if I import from more than one app?</h3>
+      <p>Books are matched by title and author, so the same book from Libby and Goodreads becomes one book. Its formats, ISBNs and read dates are combined, and the most recent read date is kept. If two apps spell a title differently enough, you may get two copies, but they land in the same spot in the series, so your shelves look the same. Books you marked by hand always win.</p>
+      <h3>Is it free?</h3>
+      <p>Yes. If you'd like to help keep it running, you can <a href="https://ko-fi.com/inclusivetechevents" target="_blank" rel="noopener">leave a tip on Ko-fi</a>.</p>
+    </section>
+
+  </main>
+  <div class="brand-strip" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+  <footer>
+    <nav class="footer-links" aria-label="Sequel Keeper pages">
+      <a href="/">Your shelves</a>
+      <a href="/help.html">Help and FAQ</a>
+      <a href="/privacy.html">Privacy</a>
+      <a href="https://ko-fi.com/inclusivetechevents" target="_blank" rel="noopener">Support Sequel Keeper</a>
+    </nav>
+    <span class="footer-note">Series data from Hardcover. As an Amazon Associate, Sequel Keeper earns from qualifying purchases.</span>
+  </footer>
+</body>
+</html>

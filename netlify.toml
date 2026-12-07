@@ -1,0 +1,30 @@
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+# How often the scheduled check runs. This is the one place to change it
+# ("@hourly", "@daily", "@weekly", or a cron expression like "0 6 * * 1").
+[functions."scheduled-check"]
+  schedule = "@weekly"
+
+# Friendly API paths for the front end.
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
+
+# Security headers for every page. The Content Security Policy runs in report-only mode first,
+# so a blocked resource shows in the browser console instead of breaking sign-in; switch the
+# header name to "Content-Security-Policy" once the live site shows no reports.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    X-Frame-Options = "DENY"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(), microphone=(), geolocation=(), payment=()"
+    Strict-Transport-Security = "max-age=31536000; includeSubDomains"
+    Content-Security-Policy-Report-Only = "default-src 'self'; script-src 'self' https://identity.netlify.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' https: data:; connect-src 'self' https://identity.netlify.com; frame-src https://identity.netlify.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
