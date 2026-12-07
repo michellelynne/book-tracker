@@ -79,6 +79,16 @@ const apiHandlers = {
     const books = body.books || [];
     return { added: books.length, total: library.books.length + books.length };
   },
+  // A big backup is restored over several calls: this one says 3 series are left the first time.
+  "restore-data": function (library, body, alphaRequests, serverState) {
+    serverState.restoreCalls = serverState.restoreCalls + 1;
+    const partial = serverState.restoreCalls === 1;
+    if (!partial) {
+      library.books = body.books || [];
+      library.series = body.series || {};
+    }
+    return { booksAdded: partial ? (body.books || []).length : 0, seriesAdded: partial ? 2 : 3, seriesRemaining: partial ? 3 : 0, partial: partial, totalBooks: (body.books || []).length };
+  },
   "find-series": function () {
     return { remaining: 0, processed: 0 };
   },
@@ -125,6 +135,7 @@ function readFormBody(request) {
 export async function startTestServer() {
   let library = buildFakeLibrary();
   let alphaRequests = sampleAlphaRequests();
+  const serverState = { restoreCalls: 0 };
   const calls = [];
   const server = http.createServer(async function (request, response) {
     const requestPath = decodeURIComponent(request.url.split("?")[0]);
@@ -134,7 +145,7 @@ export async function startTestServer() {
       calls.push({ name: name, body: body });
       const handler = apiHandlers[name];
       response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify(handler ? handler(library, body, alphaRequests) : {}));
+      response.end(JSON.stringify(handler ? handler(library, body, alphaRequests, serverState) : {}));
       return;
     }
     // Netlify Forms: a form posted to a page is recorded as "form:<form-name>".
@@ -169,7 +180,19 @@ export async function startTestServer() {
     reset: function () {
       library = buildFakeLibrary();
       alphaRequests = sampleAlphaRequests();
+      serverState.restoreCalls = 0;
       calls.length = 0;
+    },
+    // For tests of a brand-new account: no books yet.
+    emptyLibrary: function () {
+      library.books = [];
+      library.series = {};
+      library.manualMarks = {};
+    },
+    // What a backup download of the fake library looks like.
+    backupOfFakeLibrary: function () {
+      const fake = buildFakeLibrary();
+      return { format: "book-tracker-export", version: 1, exportedAt: new Date().toISOString(), books: fake.books, libraries: fake.libraries, seriesStates: fake.seriesStates, manualMarks: fake.manualMarks, formatMarks: {}, seriesFinished: {}, preferences: {}, series: fake.series };
     },
     close: function () {
       return new Promise(function (resolve) {

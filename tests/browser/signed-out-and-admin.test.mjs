@@ -15,11 +15,46 @@ after(async function () {
 });
 
 // Locally you're signed in as a test reader; "Sign out" shows the signed-out page instead.
+// This browser has signed in before, so it shows Sign in first; "Ask to join" opens the form.
 async function signOutLocally(page) {
   await openApp(page, suite);
   await page.click("#accountButton");
+  await page.waitForSelector("#signInCta");
+  const showForm = await page.$("#showAlphaForm");
+  if (showForm) {
+    await showForm.click();
+  }
   await page.waitForSelector("#alphaForm");
 }
+
+test("someone who has signed in before sees Sign in first, not the alpha form", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await page.click("#accountButton");
+    await page.waitForSelector("#signInCta");
+    assert.match(await page.textContent("#library h2"), /Welcome back/);
+    assert.equal(await page.$("#alphaForm"), null);
+    await page.click("#showAlphaForm");
+    await page.waitForSelector("#alphaForm");
+    assert.ok(await page.$eval("#alphaName", (field) => field === document.activeElement), "the form's first field gets focus");
+  });
+});
+
+test("after asking to join, coming back shows the request is in", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await page.goto(suite.server.url + "/");
+    // A first-time visitor on this browser: nothing remembered, signed out.
+    await page.evaluate(() => { localStorage.clear(); sessionStorage.setItem("localSignedOut", "yes"); });
+    await page.reload();
+    await page.waitForSelector("#alphaForm");
+    await page.fill("#alphaEmail", "dana@example.com");
+    await page.click("#alphaSubmit");
+    await page.waitForSelector("#alphaDone:not(.hidden)");
+    await page.reload();
+    await page.waitForSelector("#signInCta");
+    assert.match(await page.textContent("#library h2"), /Your request is in/);
+  });
+});
 
 test("signing out locally shows the alpha request form, and Sign in comes back", async function (context) {
   await withPage(suite, context, PHONE, async function (page) {
@@ -47,6 +82,7 @@ test("asking to join the alpha sends the form to Netlify Forms", async function 
     assert.equal(fields.subject, "Sequel Keeper: new alpha request", "the notification email subject starts with Sequel Keeper");
     await page.waitForSelector("#alphaDone:not(.hidden)");
     assert.ok(await page.$eval("#alphaDone", (done) => done === document.activeElement), "the thank-you message gets focus");
+    assert.ok(await page.$eval("#alphaIntro", (intro) => intro.classList.contains("hidden")), "the intro is hidden so the message isn't repeated");
   });
 });
 

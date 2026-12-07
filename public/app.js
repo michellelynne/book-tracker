@@ -862,6 +862,54 @@ function groupIntoWorlds(sortedItems) {
 
 // Sequel Keeper is invite-only during the alpha. People ask to join with this form (a Netlify
 // form, so you get an email); you approve them on the admin page, which emails them an invite.
+// What this browser remembers about the visitor, so a returning reader sees Sign in first instead
+// of the alpha form: "account" once they've signed in here, "requested" once they've asked to join.
+// Kept in localStorage (never sent anywhere); clearing site data resets it.
+function rememberedVisitor() {
+  try {
+    return localStorage.getItem("sequelKeeperVisitor") || "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function rememberVisitor(kind) {
+  try {
+    // An account outranks a request.
+    if (kind === "account" || rememberedVisitor() !== "account") {
+      localStorage.setItem("sequelKeeperVisitor", kind);
+    }
+  } catch (error) {
+    // Without storage, the alpha form shows first; Sign in is still right there.
+  }
+}
+
+// Signed out: returning readers get Sign in first; everyone else gets the alpha form.
+function signedOutView() {
+  const visitor = state.showAlphaForm ? "" : rememberedVisitor();
+  if (visitor === "account") {
+    return (
+      '<div class="empty signed-out">' +
+      "<h2>Welcome back</h2>" +
+      "<p>Sign in to see your shelves.</p>" +
+      '<div class="button-row"><button class="primary" id="signInCta">Sign in</button></div>' +
+      '<p class="note">Not you, or new here? <button class="link-button" id="showAlphaForm">Ask to join the alpha</button></p>' +
+      "</div>"
+    );
+  }
+  if (visitor === "requested") {
+    return (
+      '<div class="empty signed-out">' +
+      "<h2>Your request is in</h2>" +
+      "<p>You'll get an email with a link to create your account once you're approved. The link opens Sequel Keeper, where you choose your password.</p>" +
+      '<p class="already-invited">Already invited? <button class="secondary" id="signInCta">Sign in</button></p>' +
+      '<p class="note"><button class="link-button" id="showAlphaForm">Send another request</button></p>' +
+      "</div>"
+    );
+  }
+  return signedOutHtml();
+}
+
 function signedOutHtml() {
   const appBox = function (value, label) {
     return '<label class="choice"><input type="checkbox" name="uses_' + value + '" value="yes"> ' + label + "</label>";
@@ -872,7 +920,7 @@ function signedOutHtml() {
     "<p>Bring in your reading history, and Sequel Keeper shelves every book by series, shows what you haven't read yet, and keeps you posted when the next one is coming.</p>" +
     '<section class="alpha-request" aria-labelledby="alphaHeading">' +
     '<h3 id="alphaHeading">Join the alpha</h3>' +
-    "<p>Sequel Keeper is invite-only while it's in alpha. Ask to join, and you'll get an email with a link to create your account once you're approved.</p>" +
+    '<p id="alphaIntro">Sequel Keeper is invite-only while it\'s in alpha. Ask to join, and you\'ll get an email with a link to create your account once you\'re approved.</p>' +
     '<form id="alphaForm" name="alpha-request" method="POST" novalidate>' +
     '<input type="hidden" name="form-name" value="alpha-request">' +
     // Netlify uses this field as the notification email's subject, so the emails are easy to filter.
@@ -888,14 +936,28 @@ function signedOutHtml() {
     "</form>" +
     '<p class="form-done hidden" id="alphaDone" role="status" tabindex="-1">Thanks! Your request is in. You\'ll get an email with a link to create your account once you\'re approved.</p>' +
     "</section>" +
-    '<p class="note">Already invited? <button class="link-button" id="signInCta">Sign in</button></p>' +
+    '<p class="already-invited">Already invited? <button class="secondary" id="signInCta">Sign in</button></p>' +
     "</div>"
   );
 }
 
 function wireSignedOut() {
   document.getElementById("signInCta").onclick = signIn;
+  const showFormButton = document.getElementById("showAlphaForm");
+  if (showFormButton) {
+    showFormButton.onclick = function () {
+      state.showAlphaForm = true;
+      render();
+      const nameField = document.getElementById("alphaName");
+      if (nameField) {
+        nameField.focus();
+      }
+    };
+  }
   const form = document.getElementById("alphaForm");
+  if (!form) {
+    return;
+  }
   form.onsubmit = async function (event) {
     event.preventDefault();
     const errorLine = document.getElementById("alphaError");
@@ -921,7 +983,10 @@ function wireSignedOut() {
       if (!response.ok) {
         throw new Error("Request failed (" + response.status + ")");
       }
+      // Once sent, only the thank-you shows, so the same message isn't there twice.
       form.classList.add("hidden");
+      document.getElementById("alphaIntro").classList.add("hidden");
+      rememberVisitor("requested");
       const done = document.getElementById("alphaDone");
       done.classList.remove("hidden");
       done.focus();
@@ -963,7 +1028,7 @@ function render() {
   const toolbar = document.getElementById("toolbar");
   if (!state.user) {
     toolbar.classList.add("hidden");
-    libraryElement.innerHTML = signedOutHtml();
+    libraryElement.innerHTML = signedOutView();
     wireSignedOut();
     return;
   }
@@ -971,9 +1036,19 @@ function render() {
     toolbar.classList.add("hidden");
     libraryElement.innerHTML =
       '<div class="empty"><h2>An empty reading room</h2>' +
-      "<p>Start by importing your Libby timeline. More ways to add books are coming.</p>" +
-      '<div class="button-row"><button class="primary" id="emptyImport">Import from Libby</button></div></div>';
+      "<p>Bring in your reading history from Libby, Goodreads or StoryGraph. Used Sequel Keeper before? Restore your backup file instead.</p>" +
+      '<div class="button-row"><button class="primary" id="emptyImport">Add books</button>' +
+      '<label class="secondary" style="cursor:pointer">Restore from a backup<input type="file" id="emptyRestore" accept=".json,application/json" class="visually-hidden"></label></div>' +
+      '<div class="progress" id="progressBar"><div></div></div><div class="status-line" id="statusLine" role="status"></div>' +
+      '<p class="note"><button class="link-button" id="emptySettings">Settings</button></p></div>';
     document.getElementById("emptyImport").onclick = openImportSheet;
+    document.getElementById("emptySettings").onclick = openSettingsSheet;
+    document.getElementById("emptyRestore").onchange = async function (event) {
+      const file = event.target.files[0];
+      if (file) {
+        await restoreBackup(file);
+      }
+    };
     return;
   }
   toolbar.classList.remove("hidden");
@@ -2674,7 +2749,7 @@ function openImportSheet() {
     '<strong>Or drag any of those files here</strong><br><span style="font-size:12px">Libby: the Data (JSON) export. Goodreads or StoryGraph: their CSV export.</span></label>' +
     '<div class="progress" id="progressBar"><div></div></div>' +
     '<div class="status-line" id="statusLine"></div>' +
-    '<p class="note">Back up your Sequel Keeper selections and books in <button class="link-button" id="openSettingsFromImport">Settings</button>.</p>' +
+    '<p class="note">Back up your Sequel Keeper library in <button class="link-button" id="openSettingsFromImport">Settings</button>.</p>' +
     '<div class="button-row" style="justify-content:flex-start"><button class="secondary" id="sheetClose">Done</button></div>'
   );
   document.getElementById("sheetClose").onclick = closeSheet;
@@ -2793,6 +2868,11 @@ function openSettingsSheet() {
     '<div class="status-line" id="refreshStatus" role="status" aria-live="polite">' + escapeHtml(refreshRun.message || "") + "</div>" +
     "</section>" +
 
+    '<section class="settings-section"><h4>Your account</h4>' +
+    '<p class="note" style="margin-top:0">Signed in as ' + escapeHtml(state.user && state.user.email ? state.user.email : "") + ".</p>" +
+    '<div class="button-row" style="justify-content:flex-start;margin-top:8px"><button class="secondary" id="settingsSignOut">Sign out</button></div>' +
+    "</section>" +
+
     '<section class="settings-section"><h4>Your data</h4>' +
     '<p class="note" style="margin-top:0">Download a backup of your books, series and choices, then restore it here or on another copy of the app. Restoring adds to what\'s there and never overwrites choices you\'ve made.</p>' +
     '<div class="button-row" style="justify-content:flex-start;margin-top:8px"><button class="secondary" id="downloadBackup">Download a backup</button>' +
@@ -2806,6 +2886,10 @@ function openSettingsSheet() {
   );
   document.getElementById("sheetClose").onclick = closeSheet;
   document.getElementById("settingsImport").onclick = openImportSheet;
+  document.getElementById("settingsSignOut").onclick = function () {
+    closeSheet();
+    document.getElementById("accountButton").click();
+  };
   document.getElementById("refreshSeries").onclick = function () {
     if (refreshRun.running) {
       refreshRun.stopRequested = true;
@@ -2926,9 +3010,22 @@ async function restoreBackup(file) {
     return;
   }
   try {
-    setProgress(0.3, "Restoring...");
-    const result = await api("restore-data", { method: "POST", body: backup });
-    setProgress(1, "Restored " + result.booksAdded + " new books and " + result.seriesAdded + " series (" + result.totalBooks + " books total).");
+    setProgress(0.1, "Restoring your books...");
+    // Big backups are saved over several calls; each one says how many series are left.
+    let booksAdded = 0;
+    let seriesAdded = 0;
+    let result = { partial: true };
+    let totalSeries = Object.keys(backup.series || {}).length || 1;
+    for (let callCount = 0; result.partial && callCount < 60; callCount = callCount + 1) {
+      result = await api("restore-data", { method: "POST", body: backup });
+      booksAdded = booksAdded + result.booksAdded;
+      seriesAdded = seriesAdded + result.seriesAdded;
+      if (result.partial) {
+        setProgress(Math.max(0.1, 1 - result.seriesRemaining / totalSeries), "Restoring your series... " + result.seriesRemaining + " to go");
+      }
+    }
+    setProgress(1, "Restored " + booksAdded + " new books and " + seriesAdded + " series (" + result.totalBooks + " books total).");
+    showToast("Backup restored");
     await loadLibrary();
   } catch (error) {
     setProgress(0, error.message);
@@ -3085,6 +3182,9 @@ document.getElementById("accountButton").onclick = function () {
 
 identity.on("init", function (user) {
   state.user = user;
+  if (user) {
+    rememberVisitor("account");
+  }
   updateAccountRow();
   render();
   if (user) {
@@ -3093,9 +3193,17 @@ identity.on("init", function (user) {
 });
 identity.on("login", function (user) {
   state.user = user;
+  rememberVisitor("account");
+  state.showAlphaForm = false;
   identity.close();
   updateAccountRow();
   openLibrary();
+});
+identity.on("error", function (error) {
+  const message = String((error && error.message) || error || "");
+  if (/not confirmed|invalid|no user|not found|signups not allowed/i.test(message)) {
+    showToast("Can't sign in yet? Open the invite email and set your password first. If you haven't been invited, ask to join the alpha.");
+  }
 });
 identity.on("logout", function () {
   state.user = null;
@@ -3132,6 +3240,7 @@ async function start() {
     }
     if (session.localTest) {
       state.user = { email: session.email + " (local test)", localTest: true, jwt: async function () { return ""; } };
+      rememberVisitor("account");
       updateAccountRow();
       render();
       openLibrary();
