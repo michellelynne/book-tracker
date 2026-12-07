@@ -102,6 +102,9 @@ test("a new account can restore a backup from the empty page, even a big one", a
     });
     await page.waitForSelector(".cubby");
     assert.equal(suite.server.callsTo("restore-data").length, 2, "the restore kept going until every series was saved");
+    const secondUpload = suite.server.callsTo("restore-data")[1].body;
+    assert.equal(secondUpload.books.length, 0, "books are only sent once");
+    assert.equal(Object.keys(secondUpload.series).length, 3, "the second call only sends the series still to save");
   });
 });
 

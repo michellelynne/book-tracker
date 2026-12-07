@@ -83,11 +83,14 @@ const apiHandlers = {
   "restore-data": function (library, body, alphaRequests, serverState) {
     serverState.restoreCalls = serverState.restoreCalls + 1;
     const partial = serverState.restoreCalls === 1;
-    if (!partial) {
-      library.books = body.books || [];
-      library.series = body.series || {};
+    if ((body.books || []).length) {
+      library.books = body.books;
     }
-    return { booksAdded: partial ? (body.books || []).length : 0, seriesAdded: partial ? 2 : 3, seriesRemaining: partial ? 3 : 0, partial: partial, totalBooks: (body.books || []).length };
+    library.series = Object.assign({}, library.series, body.series || {});
+    const seriesKeys = Object.keys(body.series || {});
+    // The first call saves all but three series; the second saves the rest.
+    const doneKeys = partial ? seriesKeys.slice(0, Math.max(0, seriesKeys.length - 3)) : seriesKeys;
+    return { booksAdded: (body.books || []).length, seriesAdded: doneKeys.length, seriesRemaining: seriesKeys.length - doneKeys.length, doneKeys: doneKeys, partial: partial, totalBooks: library.books.length };
   },
   "find-series": function () {
     return { remaining: 0, processed: 0 };

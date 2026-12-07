@@ -3015,12 +3015,20 @@ async function restoreBackup(file) {
     let booksAdded = 0;
     let seriesAdded = 0;
     let result = { partial: true };
-    let totalSeries = Object.keys(backup.series || {}).length || 1;
+    const totalSeries = Object.keys(backup.series || {}).length || 1;
+    // The first call sends the whole backup. Later calls send only the series still to save
+    // (books and choices are already in), so each upload gets smaller and faster.
+    let nextUpload = backup;
     for (let callCount = 0; result.partial && callCount < 60; callCount = callCount + 1) {
-      result = await api("restore-data", { method: "POST", body: backup });
+      result = await api("restore-data", { method: "POST", body: nextUpload });
       booksAdded = booksAdded + result.booksAdded;
       seriesAdded = seriesAdded + result.seriesAdded;
       if (result.partial) {
+        const remainingSeries = Object.assign({}, nextUpload.series);
+        (result.doneKeys || []).forEach(function (seriesKey) {
+          delete remainingSeries[seriesKey];
+        });
+        nextUpload = { format: backup.format, version: backup.version, books: [], series: remainingSeries };
         setProgress(Math.max(0.1, 1 - result.seriesRemaining / totalSeries), "Restoring your series... " + result.seriesRemaining + " to go");
       }
     }

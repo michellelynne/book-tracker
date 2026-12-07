@@ -50,7 +50,8 @@ async function rememberInSharedIndex(book, link) {
 // When a series is fetched, every book in it goes into the shared index too, so a reader's other
 // books in that series match by title without another lookup.
 export async function indexSeriesBooks(seriesRecord) {
-  for (const seriesBook of seriesRecord.books) {
+  // The index entries are independent, so they're saved at the same time rather than one by one.
+  await Promise.all(seriesRecord.books.map(function (seriesBook) {
     const link = {
       seriesKey: seriesRecord.seriesKey,
       position: seriesBook.position,
@@ -60,8 +61,8 @@ export async function indexSeriesBooks(seriesRecord) {
       checkedAt: seriesRecord.lastCheckedAt,
       source: "series-index"
     };
-    await saveIndexedBook("key/" + bookKey(seriesBook.title, seriesRecord.author), link);
-  }
+    return saveIndexedBook("key/" + bookKey(seriesBook.title, seriesRecord.author), link);
+  }));
 }
 
 function isFresh(seriesRecord) {
