@@ -1,0 +1,180 @@
+// A stand-in for the deployed site, for the browser tests: serves the real pages from public/ and
+// answers the /api/ calls from an in-memory copy of the fake library, the way the Netlify
+// functions would. Every API call is recorded, so tests can check what the page sent.
+// The real functions are covered by the unit tests; these tests are about what people see and do.
+
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { buildFakeLibrary } from "./fake-library.mjs";
+
+const projectRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "..");
+const publicFolder = path.join(projectRoot, "public");
+const contentTypes = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml" };
+
+function readBody(request) {
+  return new Promise(function (resolve) {
+    let text = "";
+    request.on("data", function (chunk) {
+      text = text + chunk;
+    });
+    request.on("end", function () {
+      try {
+        resolve(text ? JSON.parse(text) : {});
+      } catch (error) {
+        resolve({});
+      }
+    });
+  });
+}
+
+// What each API path does with the library. Paths not listed answer {}.
+const apiHandlers = {
+  "local-session": function () {
+    return { localTest: true, email: "reader@example.com" };
+  },
+  library: function (library) {
+    return library;
+  },
+  "mark-read": function (library, body) {
+    (body.marks || []).forEach(function (mark) {
+      library.manualMarks[mark.seriesKey + "#" + mark.position] = { read: mark.read !== false, title: mark.title || "", markedAt: new Date().toISOString() };
+    });
+    return { manualMarks: library.manualMarks };
+  },
+  "book-format": function (library, body) {
+    const markKey = body.seriesKey + "#" + body.position;
+    if (body.format) {
+      library.formatMarks[markKey] = { format: body.format, title: body.title || "", markedAt: new Date().toISOString() };
+    } else {
+      delete library.formatMarks[markKey];
+    }
+    return { formatMarks: library.formatMarks };
+  },
+  "series-state": function (library, body) {
+    if (body.state) {
+      library.seriesStates[body.seriesKey] = body.state;
+    }
+    if ("finished" in body) {
+      if (body.finished === null) {
+        delete library.seriesFinished[body.seriesKey];
+      } else {
+        library.seriesFinished[body.seriesKey] = body.finished;
+      }
+    }
+    return { seriesStates: library.seriesStates, seriesFinished: library.seriesFinished };
+  },
+  settings: function (library, body) {
+    library.preferences = Object.assign({}, library.preferences, body.preferences || {});
+    return { libraries: library.libraries, preferences: library.preferences };
+  },
+  "world-structure": function (library, body) {
+    return { world: library.series[body.worldKey] };
+  },
+  "refresh-series": function (library, body) {
+    const keys = body.seriesKeys || [];
+    return { doneKeys: keys, refreshedKeys: keys.slice(0, 2), rateLimited: false };
+  },
+  "import-books": function (library, body) {
+    const books = body.books || [];
+    return { added: books.length, total: library.books.length + books.length };
+  },
+  "find-series": function () {
+    return { remaining: 0, processed: 0 };
+  },
+  "admin-stats": function () {
+    return {
+      generatedAt: new Date().toISOString(),
+      readers: { total: 1, activeLast30Days: 1, totalBooks: 6 },
+      series: { tracked: 6, totalWatchers: 6, top: [] },
+      places: { countries: [], regions: [], libraries: [] },
+      notifications: { changesFound: 0, byType: [], recentChecks: [], alertsSent: 0 }
+    };
+  },
+  "alpha-requests": function (library, body, alphaRequests) {
+    if (body.id) {
+      const request = alphaRequests.requests.find((candidate) => candidate.id === body.id);
+      request.status = body.decision === "approve" ? "approved" : "declined";
+      request.decidedAt = new Date().toISOString();
+      return { request: request, invite: request.status === "approved" ? "invited" : null };
+    }
+    return alphaRequests;
+  }
+};
+
+function sampleAlphaRequests() {
+  return { requests: [
+    { id: "request-1", name: "Dana Reader", email: "dana@example.com", apps: ["libby"], note: "Big fantasy reader.", requestedAt: "2026-12-06T12:00:00.000Z", status: "pending", decidedAt: null },
+    { id: "request-2", name: "Eli Pages", email: "eli@example.com", apps: ["goodreads", "storygraph"], note: "", requestedAt: "2026-12-05T12:00:00.000Z", status: "pending", decidedAt: null }
+  ] };
+}
+
+// The form-encoded body a Netlify form sends.
+function readFormBody(request) {
+  return new Promise(function (resolve) {
+    let text = "";
+    request.on("data", function (chunk) {
+      text = text + chunk;
+    });
+    request.on("end", function () {
+      resolve(Object.fromEntries(new URLSearchParams(text)));
+    });
+  });
+}
+
+export async function startTestServer() {
+  let library = buildFakeLibrary();
+  let alphaRequests = sampleAlphaRequests();
+  const calls = [];
+  const server = http.createServer(async function (request, response) {
+    const requestPath = decodeURIComponent(request.url.split("?")[0]);
+    if (requestPath.startsWith("/api/")) {
+      const name = requestPath.slice("/api/".length);
+      const body = request.method === "POST" ? await readBody(request) : {};
+      calls.push({ name: name, body: body });
+      const handler = apiHandlers[name];
+      response.setHeader("Content-Type", "application/json");
+      response.end(JSON.stringify(handler ? handler(library, body, alphaRequests) : {}));
+      return;
+    }
+    // Netlify Forms: a form posted to a page is recorded as "form:<form-name>".
+    if (request.method === "POST" && !requestPath.startsWith("/api/")) {
+      const fields = await readFormBody(request);
+      calls.push({ name: "form:" + fields["form-name"], body: fields });
+      response.end("ok");
+      return;
+    }
+    const filePath = path.join(publicFolder, requestPath === "/" ? "index.html" : requestPath);
+    if (!filePath.startsWith(publicFolder) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      response.statusCode = 404;
+      response.end();
+      return;
+    }
+    response.setHeader("Content-Type", contentTypes[path.extname(filePath)] || "application/octet-stream");
+    response.end(fs.readFileSync(filePath));
+  });
+  await new Promise(function (resolve) {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  return {
+    // localhost (not 127.0.0.1's name) so the app uses its local test sign-in.
+    url: "http://localhost:" + server.address().port,
+    calls: calls,
+    callsTo: function (name) {
+      return calls.filter(function (call) {
+        return call.name === name;
+      });
+    },
+    // A fresh copy of the fake library and an empty call list, for the next test.
+    reset: function () {
+      library = buildFakeLibrary();
+      alphaRequests = sampleAlphaRequests();
+      calls.length = 0;
+    },
+    close: function () {
+      return new Promise(function (resolve) {
+        server.close(resolve);
+      });
+    }
+  };
+}

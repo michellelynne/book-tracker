@@ -1,0 +1,90 @@
+// Browser tests: settings, importing and updating series.
+
+import { test, before, after } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { setUpSuite, withPage, openApp, openSettings, waitForCall, PHONE } from "./helpers.mjs";
+
+const fixturesFolder = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "fixtures");
+
+let suite;
+before(async function () {
+  suite = await setUpSuite();
+});
+after(async function () {
+  if (suite && suite.close) {
+    await suite.close();
+  }
+});
+
+test("dropdowns show one arrow, in light and dark mode", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    for (const theme of ["teal-lilac", "dark"]) {
+      await page.evaluate((themeName) => { document.documentElement.dataset.theme = themeName; }, theme);
+      await openSettings(page);
+      const look = await page.$eval("#settingsSize", function (select) {
+        const style = getComputedStyle(select);
+        return { repeat: style.backgroundRepeat, image: style.backgroundImage };
+      });
+      assert.equal(look.repeat, "no-repeat", theme + ": the arrow isn't tiled");
+      assert.match(look.image, /^url\(/, theme + ": the arrow is there");
+      await page.click("#sheetX");
+    }
+  });
+});
+
+test("notifications offer the weekly summary only, for now", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await openSettings(page);
+    assert.ok(await page.$eval('input[name="notifyFrequency"][value="immediately"]', (radio) => radio.disabled), "As it happens is grayed out");
+    assert.ok(await page.$eval('input[name="notifyFrequency"][value="weekly"]', (radio) => radio.checked));
+    const settingsText = await page.textContent("#sheet");
+    assert.doesNotMatch(settingsText, /How you read/, "the format choice lives in the filters only");
+    assert.match(settingsText, /Series with alerts turned off never send any/);
+  });
+});
+
+test("Update all my series now checks every series and reports when it's done", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await openSettings(page);
+    await page.click("#refreshSeries");
+    await page.waitForFunction(() => /up to date/.test(document.getElementById("refreshStatus").textContent));
+    assert.match(await page.textContent("#refreshStatus"), /All 6 series are up to date/);
+    const sentKeys = suite.server.callsTo("refresh-series").flatMap((call) => call.body.seriesKeys);
+    assert.equal(sentKeys.length, 6);
+  });
+});
+
+test("importing a Goodreads file from the Goodreads button", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await page.click("#openImport");
+    const sourceButtons = await page.$$eval("[data-import-source]", (buttons) => buttons.map((button) => button.dataset.importSource));
+    assert.deepEqual(sourceButtons, ["libby", "goodreads", "storygraph"]);
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.click('[data-import-source="goodreads"]')
+    ]);
+    await fileChooser.setFiles(path.join(fixturesFolder, "goodreads_library_export.csv"));
+    const imported = (await waitForCall(suite, "import-books"))[0].body.books;
+    assert.equal(imported.length, 3, "only the read shelf is imported");
+    assert.ok(imported.every((book) => book.source === "goodreads"));
+  });
+});
+
+test("a Libby Spreadsheet export gets a clear message instead of an import", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await page.click("#openImport");
+    await page.setInputFiles("#fileInput", {
+      name: "libby-spreadsheet.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("cover,title,author,publisher,isbn,timestamp,activity,details,library\n,Book,Someone,Pub,123,10/01/25 10:00,Borrowed,,City Library\n")
+    });
+    await page.waitForFunction(() => /Data \(JSON\)/.test(document.getElementById("statusLine").textContent));
+    assert.equal(suite.server.callsTo("import-books").length, 0);
+  });
+});

@@ -6,7 +6,7 @@
 import { connectStorage, getSeries, saveSeries } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser, readJsonBody } from "../lib/http.mjs";
 import { indexSeriesBooks } from "../lib/series-lookup.mjs";
-import { loadLibrary, saveLibrary, changeSeriesState, rememberNewSeries, SERIES_STATES } from "../lib/reader-library.mjs";
+import { loadLibrary, saveLibrary, changeSeriesState, rememberNewSeries, isBackup, mergeBackupIntoLibrary } from "../lib/reader-library.mjs";
 
 export const handler = async function (event, context) {
   if (event.httpMethod !== "POST") {
@@ -19,7 +19,7 @@ export const handler = async function (event, context) {
   connectStorage(event);
 
   const backup = readJsonBody(event);
-  if (backup.format !== "book-tracker-export" || !Array.isArray(backup.books)) {
+  if (!isBackup(backup)) {
     return jsonResponse(400, { error: "That file isn't a book tracker backup." });
   }
 
@@ -37,70 +37,18 @@ export const handler = async function (event, context) {
     }
   }
 
-  // 2. Books.
+  // 2. Books, marks, choices and preferences: the backup only fills in what isn't set here.
+  // A mark or choice made on this site always wins, even when the backup is restored later.
   const library = await loadLibrary(user.sub);
-  const booksByKey = {};
-  library.books.forEach(function (book) {
-    booksByKey[book.key] = book;
-  });
-  let booksAddedCount = 0;
-  backup.books.forEach(function (book) {
-    if (!book || !book.key || !book.title) {
-      return;
-    }
-    const existing = booksByKey[book.key];
-    if (!existing) {
-      booksByKey[book.key] = book;
-      booksAddedCount = booksAddedCount + 1;
-      return;
-    }
-    if (!existing.link && book.link) {
-      existing.link = book.link;
-    }
-  });
-  library.books = Object.values(booksByKey);
-  (backup.libraries || []).forEach(function (libraryKey) {
-    if (libraryKey && !library.libraries.includes(libraryKey)) {
-      library.libraries.push(libraryKey);
-    }
-  });
-
-  // 3. Series choices: keep anything already set here, take the backup's choice otherwise.
-  const backupStates = backup.seriesStates || {};
-  for (const seriesKey of Object.keys(backupStates)) {
-    if (!library.seriesStates[seriesKey] && SERIES_STATES.includes(backupStates[seriesKey])) {
-      await changeSeriesState(library, seriesKey, backupStates[seriesKey]);
-    }
+  const merged = mergeBackupIntoLibrary(library, backup);
+  const booksAddedCount = merged.booksAdded;
+  for (const change of merged.statesToApply) {
+    await changeSeriesState(library, change.seriesKey, change.state);
   }
   for (const book of library.books) {
     if (book.link && book.link.seriesKey) {
       await rememberNewSeries(library, book.link.seriesKey);
     }
-  }
-
-  // 4. Hand marks: a backup only adds marks for books you haven't marked here. A mark made on
-  // this site always wins, even when the backup is restored later.
-  const backupMarks = backup.manualMarks || {};
-  Object.keys(backupMarks).forEach(function (markKey) {
-    if (!library.manualMarks[markKey] && backupMarks[markKey] && typeof backupMarks[markKey].read === "boolean") {
-      library.manualMarks[markKey] = backupMarks[markKey];
-    }
-  });
-
-  // 5. "Series finished" calls: same rule, the backup only fills in series not set here.
-  if (!library.seriesFinished) {
-    library.seriesFinished = {};
-  }
-  const backupFinished = backup.seriesFinished || {};
-  Object.keys(backupFinished).forEach(function (seriesKey) {
-    if (!(seriesKey in library.seriesFinished) && typeof backupFinished[seriesKey] === "boolean") {
-      library.seriesFinished[seriesKey] = backupFinished[seriesKey];
-    }
-  });
-
-  // 6. Preferences: only filled in when this account has none yet.
-  if (!library.preferences && backup.preferences && typeof backup.preferences === "object") {
-    library.preferences = backup.preferences;
   }
 
   await saveLibrary(user.sub, library);

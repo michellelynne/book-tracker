@@ -21,6 +21,7 @@ const state = {
   bookOrder: "number",
   filtersOpen: false,
   manualMarks: {},
+  formatMarks: {},
   seriesFinished: {},
   lookupRunning: false,
   lookupStatus: null,
@@ -482,6 +483,7 @@ async function loadLibrary() {
   state.seriesStates = payload.seriesStates || {};
   state.series = fillMissingAuthors(hideOtherLanguageBooks(payload.series || {}), payload.books || []);
   state.manualMarks = payload.manualMarks || {};
+  state.formatMarks = payload.formatMarks || {};
   state.seriesFinished = payload.seriesFinished || {};
   applyPreferences(payload.preferences || {});
   render();
@@ -507,7 +509,14 @@ function readerBookIndex() {
       markByTitle[normalizeTitle(manualMark.title)] = manualMark;
     }
   });
-  return { byTitle: byTitle, byPosition: byPosition, markByTitle: markByTitle };
+  const formatByTitle = {};
+  Object.keys(state.formatMarks).forEach(function (markKey) {
+    const formatMark = state.formatMarks[markKey];
+    if (formatMark.title) {
+      formatByTitle[normalizeTitle(formatMark.title)] = formatMark;
+    }
+  });
+  return { byTitle: byTitle, byPosition: byPosition, markByTitle: markByTitle, formatByTitle: formatByTitle };
 }
 
 // Mirrors the server's LINK_VERSION: series links older than this get looked up again.
@@ -517,7 +526,22 @@ function needsLookup(book) {
   return !book.link || Boolean(book.link.seriesKey && (book.link.version || 1) < LINK_VERSION);
 }
 
+// How you said you read a book, set by hand on its page. Wins over what the import said.
+function formatMarkFor(seriesRecord, seriesBook, index) {
+  return state.formatMarks[seriesRecord.seriesKey + "#" + seriesBook.position] || (index.formatByTitle || {})[normalizeTitle(seriesBook.title)] || null;
+}
+
 function bookStatus(seriesRecord, seriesBook, index) {
+  const result = rawBookStatus(seriesRecord, seriesBook, index);
+  const formatMark = result.status === "read" ? formatMarkFor(seriesRecord, seriesBook, index) : null;
+  if (formatMark && result.ownBook) {
+    result.ownBook = Object.assign({}, result.ownBook, { formats: [formatMark.format] });
+    result.formatSetByYou = true;
+  }
+  return result;
+}
+
+function rawBookStatus(seriesRecord, seriesBook, index) {
   // A book marked by hand always wins over imports and backups.
   const manualMark = state.manualMarks[seriesRecord.seriesKey + "#" + seriesBook.position] || (index.markByTitle || {})[normalizeTitle(seriesBook.title)];
   if (manualMark && manualMark.read) {
@@ -634,21 +658,118 @@ function shelfSizeHtml() {
   return '<label for="shelfSize">Book size</label><select id="shelfSize">' + options + "</select>";
 }
 
+/* ---------- Updating all series from Hardcover ---------- */
+
+// One update run at a time, shared with the settings page so it can show progress.
+const refreshRun = { running: false, stopRequested: false, message: "" };
+
+function setRefreshMessage(message) {
+  refreshRun.message = message;
+  const statusLine = document.getElementById("refreshStatus");
+  if (statusLine) {
+    statusLine.textContent = message;
+  }
+  const button = document.getElementById("refreshSeries");
+  if (button) {
+    button.textContent = refreshRun.running ? "Stop updating" : "Update all my series now";
+  }
+}
+
+function waitMilliseconds(milliseconds) {
+  return new Promise(function (resolve) {
+    setTimeout(resolve, milliseconds);
+  });
+}
+
+// Asks the server to refresh the reader's series a batch at a time, oldest first, waiting a
+// minute whenever Hardcover's rate limit is reached. Reloads the shelves at the end.
+async function refreshAllSeries() {
+  const seriesRecords = Object.values(state.series).filter(function (seriesRecord) {
+    return /^hardcover-\d+$/.test(seriesRecord.seriesKey);
+  });
+  seriesRecords.sort(function (firstRecord, secondRecord) {
+    const firstNeedsLanguage = firstRecord.language ? 1 : 0;
+    const secondNeedsLanguage = secondRecord.language ? 1 : 0;
+    if (firstNeedsLanguage !== secondNeedsLanguage) {
+      return firstNeedsLanguage - secondNeedsLanguage;
+    }
+    return String(firstRecord.lastCheckedAt || "").localeCompare(String(secondRecord.lastCheckedAt || ""));
+  });
+  let remainingKeys = seriesRecords.map(function (seriesRecord) {
+    return seriesRecord.seriesKey;
+  });
+  const totalCount = remainingKeys.length;
+  let updatedCount = 0;
+  refreshRun.running = true;
+  refreshRun.stopRequested = false;
+  setRefreshMessage("Starting the update of " + totalCount + " series...");
+  try {
+    while (remainingKeys.length && !refreshRun.stopRequested) {
+      const result = await api("refresh-series", { method: "POST", body: { seriesKeys: remainingKeys.slice(0, 100) } });
+      const doneKeys = result.doneKeys || [];
+      updatedCount = updatedCount + (result.refreshedKeys || []).length;
+      remainingKeys = remainingKeys.filter(function (seriesKey) {
+        return !doneKeys.includes(seriesKey);
+      });
+      const checkedCount = totalCount - remainingKeys.length;
+      setRefreshMessage("Checked " + checkedCount + " of " + totalCount + " series" + (updatedCount ? ", " + updatedCount + " updated" : "") + ".");
+      if (!remainingKeys.length || refreshRun.stopRequested) {
+        break;
+      }
+      if (result.rateLimited || !doneKeys.length) {
+        setRefreshMessage("Checked " + checkedCount + " of " + totalCount + " series. Hardcover needs a short break, continuing in a minute...");
+        await waitMilliseconds(61000);
+      }
+    }
+    refreshRun.running = false;
+    const finished = !remainingKeys.length;
+    setRefreshMessage(finished
+      ? "All " + totalCount + " series are up to date" + (updatedCount ? " (" + updatedCount + " updated)." : ".")
+      : "Stopped. " + (totalCount - remainingKeys.length) + " of " + totalCount + " series checked. Update again to finish the rest.");
+    if (updatedCount) {
+      await loadLibrary();
+      render();
+    }
+    showToast(finished ? "Your series are up to date" : "Update stopped");
+  } catch (error) {
+    refreshRun.running = false;
+    setRefreshMessage("The update stopped: " + error.message + " Try again in a few minutes.");
+  }
+}
+
 /* ---------- Sorting and worlds ---------- */
 
 const SORT_OPTIONS = [
   { value: "to-read", label: "Most to read" },
   { value: "series", label: "Series name" },
   { value: "author", label: "Author last name" },
+  { value: "author-first", label: "Author first name" },
   { value: "recent", label: "Recently read" },
   { value: "coming", label: "Next release" },
   { value: "nearly-done", label: "Closest to finished" }
 ];
 
-function authorSortName(author) {
-  const firstAuthor = String(author || "").split(/,|&| and /)[0].trim();
-  const nameParts = firstAuthor.split(/\s+/);
-  return (nameParts[nameParts.length - 1] + " " + firstAuthor).toLowerCase();
+// Titles sort the way libraries file them: a leading "The", "A" or "An" (an article) is skipped,
+// so "The Way of Kings" files under W.
+function titleSortName(title) {
+  return String(title || "").trim().replace(/^(?:the|an|a)\s+(?=\S)/i, "").toLowerCase();
+}
+
+// The first author's name, last name first ("sanderson brandon") or as written ("brandon sanderson").
+// Suffixes like "Jr." and notes like "(eds.)" are left out so they don't count as the last name.
+function authorSortName(author, byFirstName) {
+  const firstAuthor = String(author || "").split(/,|&| and /)[0].replace(/\(.*?\)/g, "").trim();
+  const nameParts = firstAuthor.split(/\s+/).filter(function (part) {
+    return part && !/^(?:jr\.?|sr\.?|ii|iii|iv)$/i.test(part);
+  });
+  if (!nameParts.length) {
+    return "\uffff";
+  }
+  if (byFirstName) {
+    return nameParts.join(" ").toLowerCase();
+  }
+  const lastName = nameParts[nameParts.length - 1];
+  return (lastName + " " + nameParts.slice(0, -1).join(" ")).toLowerCase();
 }
 
 function lastReadDate(seriesRecord, index) {
@@ -676,11 +797,13 @@ function sortSeries(items, index) {
   const sortKey = function (item) {
     const record = item.record;
     const summary = item.summary;
+    const seriesName = titleSortName(record.universeName || record.name);
+    const ownName = titleSortName(record.name);
     if (state.sortOrder === "series") {
-      return [record.universeName || record.name, record.name];
+      return [seriesName, ownName];
     }
-    if (state.sortOrder === "author") {
-      return [authorSortName(record.author), record.universeName || record.name, record.name];
+    if (state.sortOrder === "author" || state.sortOrder === "author-first") {
+      return [authorSortName(record.author, state.sortOrder === "author-first"), seriesName, ownName];
     }
     if (state.sortOrder === "recent") {
       return [-Number(lastReadDate(record, index).replace(/-/g, "") || 0), record.name];
@@ -735,19 +858,113 @@ function groupIntoWorlds(sortedItems) {
   return groups;
 }
 
+/* ---------- Signed out: request an alpha invite ---------- */
+
+// Sequel Keeper is invite-only during the alpha. People ask to join with this form (a Netlify
+// form, so you get an email); you approve them on the admin page, which emails them an invite.
+function signedOutHtml() {
+  const appBox = function (value, label) {
+    return '<label class="choice"><input type="checkbox" name="uses_' + value + '" value="yes"> ' + label + "</label>";
+  };
+  return (
+    '<div class="empty signed-out">' +
+    "<h2>Never miss the next book</h2>" +
+    "<p>Bring in your reading history, and Sequel Keeper shelves every book by series, shows what you haven't read yet, and keeps you posted when the next one is coming.</p>" +
+    '<section class="alpha-request" aria-labelledby="alphaHeading">' +
+    '<h3 id="alphaHeading">Join the alpha</h3>' +
+    "<p>Sequel Keeper is invite-only while it's in alpha. Ask to join, and you'll get an email with a link to create your account once you're approved.</p>" +
+    '<form id="alphaForm" name="alpha-request" method="POST" novalidate>' +
+    '<input type="hidden" name="form-name" value="alpha-request">' +
+    // Netlify uses this field as the notification email's subject, so the emails are easy to filter.
+    '<input type="hidden" name="subject" value="Sequel Keeper: new alpha request">' +
+    '<p class="visually-hidden"><label>Leave this empty <input name="bot-field" tabindex="-1" autocomplete="off"></label></p>' +
+    '<label class="field-label" for="alphaName">Your name</label><input class="text-input" id="alphaName" name="name" autocomplete="name" maxlength="120">' +
+    '<label class="field-label" for="alphaEmail">Email (required)</label><input class="text-input" id="alphaEmail" name="email" type="email" autocomplete="email" required maxlength="254" aria-describedby="alphaError">' +
+    '<fieldset class="choice-group"><legend>Where do you track your reading?</legend>' +
+    appBox("libby", "Libby") + appBox("goodreads", "Goodreads") + appBox("storygraph", "StoryGraph") + "</fieldset>" +
+    '<label class="field-label" for="alphaNote">Anything you\'d like me to know? (optional)</label><textarea class="text-input" id="alphaNote" name="note" rows="3" maxlength="1000"></textarea>' +
+    '<p class="form-error" id="alphaError" role="alert"></p>' +
+    '<div class="button-row"><button class="primary" type="submit" id="alphaSubmit">Ask to join</button></div>' +
+    "</form>" +
+    '<p class="form-done hidden" id="alphaDone" role="status" tabindex="-1">Thanks! Your request is in. You\'ll get an email with a link to create your account once you\'re approved.</p>' +
+    "</section>" +
+    '<p class="note">Already invited? <button class="link-button" id="signInCta">Sign in</button></p>' +
+    "</div>"
+  );
+}
+
+function wireSignedOut() {
+  document.getElementById("signInCta").onclick = signIn;
+  const form = document.getElementById("alphaForm");
+  form.onsubmit = async function (event) {
+    event.preventDefault();
+    const errorLine = document.getElementById("alphaError");
+    const emailInput = document.getElementById("alphaEmail");
+    if (!emailInput.value.trim() || !emailInput.checkValidity()) {
+      errorLine.textContent = "Please enter your email address so I can send your invite.";
+      emailInput.setAttribute("aria-invalid", "true");
+      emailInput.focus();
+      return;
+    }
+    emailInput.removeAttribute("aria-invalid");
+    errorLine.textContent = "";
+    const submitButton = document.getElementById("alphaSubmit");
+    submitButton.disabled = true;
+    submitButton.textContent = "Sending...";
+    try {
+      // Netlify Forms takes the submission at any page of the site, as form-encoded fields.
+      const response = await fetch("/", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(new FormData(form)).toString()
+      });
+      if (!response.ok) {
+        throw new Error("Request failed (" + response.status + ")");
+      }
+      form.classList.add("hidden");
+      const done = document.getElementById("alphaDone");
+      done.classList.remove("hidden");
+      done.focus();
+    } catch (error) {
+      errorLine.textContent = "That didn't go through. Please try again in a moment.";
+      submitButton.disabled = false;
+      submitButton.textContent = "Ask to join";
+    }
+  };
+}
+
+function signIn() {
+  if (localTestSignedOut()) {
+    // Local testing only: go back to the test reader.
+    try {
+      sessionStorage.removeItem("localSignedOut");
+    } catch (error) {
+      // Nothing saved, nothing to clear.
+    }
+    window.location.reload();
+    return;
+  }
+  identity.open("login");
+}
+
+// Local testing only (`netlify dev`): you're signed in as a test reader automatically. "Sign out"
+// switches to the signed-out page for this browser tab so you can test it; "Sign in" switches back.
+function localTestSignedOut() {
+  try {
+    return sessionStorage.getItem("localSignedOut") === "yes";
+  } catch (error) {
+    return false;
+  }
+}
+
 /* ---------- Rendering ---------- */
 
 function render() {
   const toolbar = document.getElementById("toolbar");
   if (!state.user) {
     toolbar.classList.add("hidden");
-    libraryElement.innerHTML =
-      '<div class="empty"><h2>Never miss the next book</h2>' +
-      "<p>Bring in your reading history, and Sequel Keeper shelves every book by series, shows what you haven't read yet, and keeps you posted when the next one is coming.</p>" +
-      '<div class="button-row"><button class="primary" id="signInCta">Sign in or create an account</button></div></div>';
-    document.getElementById("signInCta").onclick = function () {
-      identity.open();
-    };
+    libraryElement.innerHTML = signedOutHtml();
+    wireSignedOut();
     return;
   }
   if (!state.books.length) {
@@ -1217,12 +1434,14 @@ function listRowHtml(seriesRecord, summary, index) {
   return (
     '<li class="list-row tone-' + seriesLook(seriesRecord.seriesKey).tone + '">' +
     '<button class="list-open" data-open-series="' + escapeHtml(seriesRecord.seriesKey) + '">' +
+    plateCoverHtml(seriesRecord, index, "list-cover") +
+    '<span class="list-text">' +
     '<span class="list-name">' + escapeHtml(seriesRecord.name) + "</span>" +
     '<span class="list-author">' + escapeHtml(seriesRecord.author || "") + "</span>" +
     '<span class="list-progress-text">' + escapeHtml(progressText) + "</span>" +
     (nextText ? '<span class="list-next">' + escapeHtml(nextText) + "</span>" : "") +
     '<span class="list-progress" aria-hidden="true"><span style="width:' + readPercent + '%"></span></span>' +
-    "</button></li>"
+    "</span></button></li>"
   );
 }
 
@@ -1237,8 +1456,9 @@ function listGroupHtml(group, index) {
   });
   return (
     '<li class="list-world"><button class="list-world-name" data-open-series="' + escapeHtml(group.worldKey) + '">' +
-    escapeHtml(group.worldName || (worldRecord ? worldRecord.name : "")) +
-    '<span class="list-world-note">A world of ' + group.items.length + " series</span></button>" +
+    plateCoverHtml(worldCoverRecords(group), index, "list-cover") +
+    '<span class="list-text">' + escapeHtml(group.worldName || (worldRecord ? worldRecord.name : "")) +
+    '<span class="list-world-note">A world of ' + group.items.length + " series</span></span></button>" +
     '<ul class="series-list-view">' + rows + "</ul></li>"
   );
 }
@@ -1359,6 +1579,14 @@ function spineLabel(seriesName, title) {
   return fullTitle;
 }
 
+// Headphones, marking a book you listened to as an audiobook.
+const HEADPHONES_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 14v-2a8 8 0 0 1 16 0v2" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><rect x="3" y="13" width="5" height="8" rx="2" fill="currentColor"/><rect x="16" y="13" width="5" height="8" rx="2" fill="currentColor"/></svg>';
+
+// True when your own copy of a book was an audiobook (on its own or alongside the ebook).
+function listenedTo(ownBook) {
+  return Boolean(ownBook && Array.isArray(ownBook.formats) && ownBook.formats.includes("audiobook"));
+}
+
 function spineHtml(options) {
   const look = options.look || { tone: hashNumber(options.seed) % SERIES_TONE_COUNT, design: "bands" };
   const scale = shelfScale();
@@ -1366,8 +1594,8 @@ function spineHtml(options) {
   const height = Math.round(options.baseHeight * scale);
   // Wide enough for two lines of title text plus a little room on each side.
   const width = Math.round((34 + (hashNumber(options.seed + "w") % 4)) * scale);
-  const classes = "spine " + options.status + " tone-" + look.tone + " design-" + look.design;
-  const label = options.status === "upcoming" ? "coming " + options.comingLabel : options.status === "unread" ? "not read yet" : "read";
+  const classes = "spine " + options.status + " tone-" + look.tone + " design-" + look.design + (options.audio ? " audio" : "");
+  const label = (options.status === "upcoming" ? "coming " + options.comingLabel : options.status === "unread" ? "not read yet" : "read") + (options.audio ? ", audiobook" : "");
   let decoration = "";
   if (options.status !== "upcoming") {
     if (look.design === "bands") {
@@ -1380,12 +1608,13 @@ function spineHtml(options) {
   }
   return (
     '<button class="' + classes + '" style="height:' + height + "px;width:" + width + 'px" ' + options.dataAttributes +
-    ' data-tip="' + escapeHtml(options.title + (options.number ? " · " + options.number : "") + " · " + (options.status === "upcoming" ? "Coming " + options.comingLabel : options.status === "unread" ? "Not read yet" : "Read")) + '"' +
+    ' data-tip="' + escapeHtml(options.title + (options.number ? " · " + options.number : "") + " · " + (options.status === "upcoming" ? "Coming " + options.comingLabel : options.status === "unread" ? "Not read yet" : "Read") + (options.audio ? " · Audiobook" : "")) + '"' +
     ">" +
     '<span class="visually-hidden">' + escapeHtml(options.title) + ", " + escapeHtml(label) + ", </span>" +
     (options.status === "unread" ? '<span class="page-tab"></span>' : "") +
     decoration +
     '<span class="spine-title" aria-hidden="true">' + escapeHtml(options.label || options.title) + "</span>" +
+    (options.audio ? '<span class="spine-audio">' + HEADPHONES_ICON + "</span>" : "") +
     (options.status === "upcoming"
       ? '<span class="spine-coming">' + escapeHtml(options.comingLabel) + "</span>"
       : options.number ? '<span class="spine-number">' + escapeHtml(options.number) + "</span>" : "") +
@@ -1475,7 +1704,8 @@ function statusKeyHtml(activeItems) {
     '<div class="key-chips">' + chips + "</div>" +
     (state.layout === "list" ? "" : '<div class="marker-key"><span class="marker-key-title">On the spines:</span><span><span class="mini-spine unread" aria-hidden="true"><span class="page-tab"></span></span>Not read yet</span>' +
     '<span><span class="mini-spine" aria-hidden="true"></span>Read</span>' +
-    '<span><span class="mini-spine ghost" aria-hidden="true"></span>Announced</span></div>') +
+    '<span><span class="mini-spine ghost" aria-hidden="true"></span>Announced</span>' +
+    '<span><span class="mini-spine audio" aria-hidden="true"><span class="spine-audio">' + HEADPHONES_ICON + "</span></span>Audiobook</span></div>") +
     "</div>"
   );
 }
@@ -1493,6 +1723,7 @@ function seriesSpinesHtml(seriesRecord, index) {
         look: look,
         baseHeight: baseHeight,
         status: result.status,
+        audio: listenedTo(result.ownBook),
         title: seriesBook.title,
         label: seriesTitleParts(seriesRecord).labels[seriesBook.position] || spineLabel(seriesRecord.name, seriesBook.title),
         number: "#" + seriesBook.position,
@@ -1530,10 +1761,12 @@ function worldCubbyHtml(group, index) {
     '<div class="cubby-shelf">' + spines + "</div>" +
     '<div class="cubby-ledge"></div>' +
     '<button class="name-plate" data-open-series="' + escapeHtml(group.worldKey) + '">' +
+    plateCoverHtml(worldCoverRecords(group), index) +
+    '<span class="plate-text">' +
     '<span class="plate-eyebrow">A world of ' + group.items.length + " series</span>" +
     '<span class="plate-name">' + escapeHtml(group.worldName || (worldRecord ? worldRecord.name : "")) + "</span>" +
     '<span class="plate-author">' + escapeHtml(seriesNames.join(" \u00b7 ")) + "</span>" +
-    '<span class="plate-status ' + (hasNew ? "new" : "done") + '">' + plateStatus + "</span></button>" +
+    '<span class="plate-status ' + (hasNew ? "new" : "done") + '">' + plateStatus + "</span></span></button>" +
     "</section>"
   );
 }
@@ -1542,27 +1775,43 @@ function worldCubbyHtml(group, index) {
 // there is one, otherwise the next book in the series that has one. Covers known to exist (your
 // Libby loans, Hardcover) come before Open Library guesses, and if an image fails to load the next
 // one is tried before falling back to the colored placeholder.
-function plateCoverHtml(seriesRecord, index) {
-  const tone = seriesLook(seriesRecord.seriesKey).tone;
+// A world passes several records (the world itself, then each of its series) and the first cover
+// found in any of them is used. coverClass lets the list view use its own size.
+function plateCoverHtml(seriesRecords, index, coverClass) {
+  const records = (Array.isArray(seriesRecords) ? seriesRecords : [seriesRecords]).filter(Boolean);
+  const className = coverClass || "plate-cover";
+  const tone = records.length ? seriesLook(records[0].seriesKey).tone : 0;
   const knownCovers = [];
   const guessedCovers = [];
-  seriesRecord.books.forEach(function (seriesBook) {
-    const ownBook = bookStatus(seriesRecord, seriesBook, index).ownBook;
-    if (ownBook && ownBook.coverUrl) {
-      knownCovers.push(ownBook.coverUrl);
-    } else if (seriesBook.coverUrl) {
-      knownCovers.push(seriesBook.coverUrl);
-    } else if (seriesBook.isbn) {
-      guessedCovers.push(bookCoverUrl(null, seriesBook));
-    }
+  records.forEach(function (seriesRecord) {
+    (seriesRecord.books || []).forEach(function (seriesBook) {
+      const ownBook = bookStatus(seriesRecord, seriesBook, index).ownBook;
+      if (ownBook && ownBook.coverUrl) {
+        knownCovers.push(ownBook.coverUrl);
+      } else if (seriesBook.coverUrl) {
+        knownCovers.push(seriesBook.coverUrl);
+      } else if (seriesBook.isbn) {
+        guessedCovers.push(bookCoverUrl(null, seriesBook));
+      }
+    });
   });
-  const candidates = knownCovers.concat(guessedCovers).slice(0, 4);
+  const uniqueCovers = knownCovers.concat(guessedCovers).filter(function (coverUrl, position, allCovers) {
+    return allCovers.indexOf(coverUrl) === position;
+  });
+  const candidates = uniqueCovers.slice(0, 4);
   if (!candidates.length) {
-    return '<span class="plate-cover cover-placeholder tone-' + tone + '" aria-hidden="true"></span>';
+    return '<span class="' + className + ' cover-placeholder tone-' + tone + '" aria-hidden="true"></span>';
   }
-  return '<img class="plate-cover" src="' + escapeHtml(candidates[0]) + '" alt="" loading="lazy"' +
+  return '<img class="' + className + '" src="' + escapeHtml(candidates[0]) + '" alt="" loading="lazy"' +
     ' data-fallback-urls="' + escapeHtml(JSON.stringify(candidates.slice(1))) + '"' +
-    ' data-placeholder-tone="' + tone + '" data-placeholder-class="plate-cover cover-placeholder">';
+    ' data-placeholder-tone="' + tone + '" data-placeholder-class="' + className + ' cover-placeholder">';
+}
+
+// The records to look through for a world's cover: the world itself, then the series you have.
+function worldCoverRecords(group) {
+  return [state.series[group.worldKey]].concat(group.items.map(function (item) {
+    return item.record;
+  }));
 }
 
 function cubbyHtml(seriesRecord, summary, index) {
@@ -1603,7 +1852,7 @@ function sideStoryHtml(items) {
   });
   let rows = "";
   items.slice().sort(function (firstItem, secondItem) {
-    return firstItem.record.name.localeCompare(secondItem.record.name);
+    return titleSortName(firstItem.record.name).localeCompare(titleSortName(secondItem.record.name));
   }).forEach(function (item) {
     rows =
       rows +
@@ -1639,7 +1888,9 @@ function standaloneShelfHtml() {
 
 function openSheet(html) {
   sheet.onkeydown = null;
-  sheet.innerHTML = html;
+  // Every pop-up gets a close button in its top corner, which stays put while the pop-up scrolls.
+  sheet.innerHTML = '<div class="sheet-close-bar"><button class="sheet-x" id="sheetX" aria-label="Close"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg></button></div>' + html;
+  document.getElementById("sheetX").onclick = closeSheet;
   sheet.setAttribute("role", "dialog");
   sheet.setAttribute("aria-modal", "true");
   sheet.setAttribute("tabindex", "-1");
@@ -1778,8 +2029,8 @@ function openBookSheet(seriesKey, position) {
   if (seriesBook.releaseDate) {
     facts = facts + "<li><span>Published</span>" + escapeHtml(formatDate(seriesBook.releaseDate)) + "</li>";
   }
-  if (ownFormats) {
-    facts = facts + "<li><span>You read it as</span>" + escapeHtml(ownFormats) + "</li>";
+  if (result.status === "read") {
+    facts = facts + "<li><span>You read it as</span>" + (ownFormats ? escapeHtml(ownFormats) + (result.formatSetByYou ? " (set by you)" : "") : "Not recorded") + "</li>";
   }
   if (result.ownBook && result.ownBook.publisher) {
     facts = facts + "<li><span>Publisher</span>" + escapeHtml(result.ownBook.publisher) + "</li>";
@@ -1793,8 +2044,21 @@ function openBookSheet(seriesKey, position) {
     return '<span class="genre-chip">' + escapeHtml(genre) + "</span>";
   }).join("");
   let actions = "";
+  let formatChoice = "";
   if (result.status === "read") {
     actions = '<button class="mark-button" id="bookMarkUnread">Mark not read</button>';
+    // Imports don't always say how you read a book (Goodreads never does), so you can set it here.
+    const currentFormat = result.formatSetByYou && result.ownBook ? result.ownBook.formats[0] : "";
+    const formatButton = function (value, label) {
+      const selected = currentFormat === value;
+      return '<button class="format-option' + (selected ? " selected" : "") + '" data-set-format="' + value + '" aria-pressed="' + selected + '">' + label + "</button>";
+    };
+    formatChoice =
+      '<div class="format-switch book-format-choice" role="group" aria-label="How you read this book">' +
+      '<span class="format-label">' + (ownFormats ? "Change how you read it" : "How did you read it?") + "</span>" +
+      formatButton("audiobook", "Audiobook") + formatButton("ebook", "Ebook") + formatButton("print", "Print") +
+      (result.formatSetByYou ? '<button class="link-button" data-set-format="">Clear my choice</button>' : "") +
+      "</div>";
   } else if (result.status === "unread") {
     actions = '<button class="primary" id="bookMarkRead">Mark read</button>' +
       (hasUnreadBefore(seriesRecord, seriesBook, index) ? '<button class="mark-button" id="bookReadThrough">Mark books before this as read</button>' : "");
@@ -1822,6 +2086,7 @@ function openBookSheet(seriesKey, position) {
     "</div></div>" +
     (genres ? '<div class="genre-chips">' + genres + "</div>" : "") +
     (facts ? '<ul class="book-facts">' + facts + "</ul>" : "") +
+    formatChoice +
     (seriesBook.description ? '<p class="book-description">' + escapeHtml(seriesBook.description) + "</p>" : "") +
     (actions ? '<div class="button-row" style="justify-content:flex-start">' + actions + "</div>" : "") +
     stores +
@@ -1834,6 +2099,17 @@ function openBookSheet(seriesKey, position) {
   document.getElementById("bookSeriesTop").onclick = function () {
     openSeriesSheet(seriesKey, position);
   };
+  sheet.querySelectorAll("[data-set-format]").forEach(function (button) {
+    button.onclick = async function () {
+      const chosenFormat = button.dataset.setFormat || null;
+      await setBookFormat(seriesKey, seriesBook, chosenFormat);
+      openBookSheet(seriesKey, position);
+      const sameButton = sheet.querySelector('[data-set-format="' + (chosenFormat || "audiobook") + '"]');
+      if (sameButton) {
+        sameButton.focus();
+      }
+    };
+  });
   const goTo = function (otherBook) {
     if (otherBook) {
       openBookSheet(seriesKey, otherBook.position);
@@ -2007,7 +2283,8 @@ async function openWorldSheet(worldKey) {
     return (
       '<li class="world-book ' + result.status + '"><button class="world-book-open" data-world-book="' + escapeHtml(worldBook.position) + '">' +
       '<span class="world-book-number">Book ' + escapeHtml(entry.position) + "</span>" +
-      '<span class="world-book-title">' + escapeHtml(worldBook.title) + "</span>" +
+      '<span class="world-book-title">' + escapeHtml(worldBook.title) +
+      (listenedTo(result.ownBook) ? ' <span class="format-tag">' + HEADPHONES_ICON + "Audiobook</span>" : "") + "</span>" +
       '<span class="book-status ' + result.status + '">' + label + "</span></button></li>"
     );
   };
@@ -2190,6 +2467,7 @@ function openSeriesSheet(seriesKey, focusPosition) {
       thumbnail +
       '<span class="row-text"><span class="row-position">Book ' + escapeHtml(seriesBook.position) + "</span>" +
       '<span class="row-title">' + escapeHtml(seriesBook.title) + "</span>" +
+      (listenedTo(result.ownBook) ? '<span class="format-tag">' + HEADPHONES_ICON + "Audiobook</span>" : "") +
       (seriesBook.releaseDate ? '<span class="row-year">' + escapeHtml(seriesBook.releaseDate.slice(0, 4)) + "</span>" : "") +
       "</span></button>" +
       '<span class="row-side"><span class="book-status ' + result.status + '">' + escapeHtml(label) + (result.manual ? " (you)" : "") + "</span>" +
@@ -2330,6 +2608,29 @@ function openSeriesSheet(seriesKey, focusPosition) {
   }
 }
 
+// Saves how you read a book. The shelves update right away; the save happens in the background.
+async function setBookFormat(seriesKey, seriesBook, format) {
+  const markKey = seriesKey + "#" + seriesBook.position;
+  const previousMarks = state.formatMarks;
+  const nextMarks = Object.assign({}, state.formatMarks);
+  if (format) {
+    nextMarks[markKey] = { format: format, title: seriesBook.title, markedAt: new Date().toISOString() };
+  } else {
+    delete nextMarks[markKey];
+  }
+  state.formatMarks = nextMarks;
+  render();
+  try {
+    const result = await api("book-format", { method: "POST", body: { seriesKey: seriesKey, position: seriesBook.position, title: seriesBook.title, format: format } });
+    state.formatMarks = result.formatMarks || state.formatMarks;
+    showToast(format ? "Saved: " + (format === "audiobook" ? "audiobook" : format === "ebook" ? "ebook" : "print") : "Choice cleared");
+  } catch (error) {
+    state.formatMarks = previousMarks;
+    render();
+    showToast(error.message);
+  }
+}
+
 async function markBooks(marks) {
   if (!marks.length) {
     return;
@@ -2363,18 +2664,33 @@ function openImportSheet() {
   openSheet(
     "<h3>Add or update books</h3>" +
     '<div class="sub">Import from Libby, Goodreads or StoryGraph, as often as you like. Each import only adds what\'s new: books you already have are merged, and your marks, archive and other choices are never changed.</div>' +
-    '<p class="note" style="margin-top:0">Download your export file first. <a href="/help.html#import" target="_blank" rel="noopener">Step-by-step instructions for each app</a>.</p>' +
+    '<p class="note" style="margin-top:0">Download your export file from the app first. <a href="/help.html#import" target="_blank" rel="noopener">Step-by-step instructions for each app</a>.</p>' +
+    '<div class="import-sources">' +
+    '<button class="import-source" data-import-source="libby" data-accept=".json,application/json"><strong>Import from Libby</strong><span>The Data (JSON) file from Libby\'s timeline</span></button>' +
+    '<button class="import-source" data-import-source="goodreads" data-accept=".csv,text/csv"><strong>Import from Goodreads</strong><span>The CSV file from Goodreads\' Import and export page</span></button>' +
+    '<button class="import-source" data-import-source="storygraph" data-accept=".csv,text/csv"><strong>Import from StoryGraph</strong><span>The CSV file from StoryGraph\'s Manage account page</span></button>' +
+    "</div>" +
     '<label class="file-drop"><input type="file" id="fileInput" accept=".json,.csv,.html,application/json,text/csv,text/html">' +
-    '<strong>Drag your export file here, or tap to choose it</strong><br><span style="font-size:12px">Libby: the Data (JSON) export. Goodreads or StoryGraph: their CSV export.</span></label>' +
+    '<strong>Or drag any of those files here</strong><br><span style="font-size:12px">Libby: the Data (JSON) export. Goodreads or StoryGraph: their CSV export.</span></label>' +
     '<div class="progress" id="progressBar"><div></div></div>' +
     '<div class="status-line" id="statusLine"></div>' +
-    '<p class="note">Your libraries, links, notifications and backups are in <button class="link-button" id="openSettingsFromImport">Settings</button>.</p>' +
+    '<p class="note">Back up your Sequel Keeper selections and books in <button class="link-button" id="openSettingsFromImport">Settings</button>.</p>' +
     '<div class="button-row" style="justify-content:flex-start"><button class="secondary" id="sheetClose">Done</button></div>'
   );
   document.getElementById("sheetClose").onclick = closeSheet;
   document.getElementById("openSettingsFromImport").onclick = function () {
     openSettingsSheet();
   };
+  // Each source button opens the file picker showing that app's kind of file. The file itself
+  // decides how it's read, so picking the "wrong" button still imports correctly.
+  sheet.querySelectorAll("[data-import-source]").forEach(function (button) {
+    button.onclick = function () {
+      const fileInput = document.getElementById("fileInput");
+      fileInput.accept = button.dataset.accept;
+      fileInput.click();
+      fileInput.accept = ".json,.csv,.html,application/json,text/csv,text/html";
+    };
+  });
   document.getElementById("fileInput").onchange = async function (event) {
     const file = event.target.files[0];
     if (!file) {
@@ -2423,7 +2739,8 @@ function radioGroupHtml(name, legend, options, selectedValue) {
   options.forEach(function (option) {
     html =
       html +
-      '<label class="choice"><input type="radio" name="' + name + '" value="' + option.value + '"' + (option.value === selectedValue ? " checked" : "") + "> " + option.label + "</label>";
+      '<label class="choice' + (option.disabled ? " unavailable" : "") + '"><input type="radio" name="' + name + '" value="' + option.value + '"' + (option.value === selectedValue ? " checked" : "") + (option.disabled ? " disabled" : "") + "> " + option.label +
+      (option.note ? ' <span class="choice-note">' + option.note + "</span>" : "") + "</label>";
   });
   return html + "</fieldset>";
 }
@@ -2450,22 +2767,30 @@ function openSettingsSheet() {
     '<div class="button-row" style="justify-content:flex-start;margin-top:8px"><label class="visually-hidden" for="libraryInput">Libby libraries</label><input id="libraryInput" class="text-input" placeholder="nypl" value="' + escapeHtml(state.libraries.join(", ")) + '"><button class="secondary" id="saveLibraries">Save</button></div>' +
     "</section>" +
 
-    '<section class="settings-section"><h4>How you read</h4>' +
-    radioGroupHtml("readFormat", "I read", [{ value: "any", label: "Books and audiobooks" }, { value: "ebook", label: "Books" }, { value: "audiobook", label: "Audiobooks" }], state.formatFilter) +
+    '<section class="settings-section"><h4>Add books</h4>' +
+    '<p class="note" style="margin-top:0">Import from Libby, Goodreads or StoryGraph any time. You can also use the Add books button at the top.</p>' +
+    '<div class="button-row" style="justify-content:flex-start;margin-top:8px"><button class="secondary" id="settingsImport">Import books</button></div>' +
     "</section>" +
 
     '<section class="settings-section">' + linkSettingsHtml() + "</section>" +
 
     '<section class="settings-section"><h4>Notifications</h4>' +
     '<p class="note" style="margin-top:0">Email alerts are being built. Your choices are saved now and used as soon as they start, sent to the email you sign in with.</p>' +
+    '<p class="note">Series with alerts turned off never send any. Turn alerts off or on from a series page.</p>' +
     '<label class="choice"><input type="checkbox" id="notifyEmail"' + (notifications.email ? " checked" : "") + "> Email me about series I'm watching</label>" +
     '<fieldset class="choice-group"><legend>Tell me when</legend>' +
     '<label class="choice"><input type="checkbox" id="notifyAnnounced"' + (notifications.announced ? " checked" : "") + "> A new book is announced</label>" +
     '<label class="choice"><input type="checkbox" id="notifyReleased"' + (notifications.released ? " checked" : "") + "> A book comes out</label>" +
     '<label class="choice"><input type="checkbox" id="notifyDateChanged"' + (notifications.dateChanged ? " checked" : "") + "> A release date changes</label>" +
     "</fieldset>" +
-    radioGroupHtml("notifyFrequency", "How often", [{ value: "immediately", label: "As it happens" }, { value: "weekly", label: "Weekly summary" }], notifications.frequency) +
-    '<p class="note">Series with alerts turned off never send any. Turn alerts off or on from a series page.</p>' +
+    // Only the weekly summary is available for now; "As it happens" is shown so readers know it's coming.
+    radioGroupHtml("notifyFrequency", "How often", [{ value: "immediately", label: "As it happens", disabled: true, note: "(coming later)" }, { value: "weekly", label: "Weekly summary", note: "(the only option for now)" }], "weekly") +
+    "</section>" +
+
+    '<section class="settings-section"><h4>Series updates</h4>' +
+    '<p class="note" style="margin-top:0">Sequel Keeper checks your series for new books on its own. Update now to get the latest titles, covers and release dates for all your series right away. Hardcover only allows so many lookups a minute, so a big library can take a while. You can keep using the app, but keep this page open.</p>' +
+    '<div class="button-row" style="justify-content:flex-start;margin-top:8px"><button class="secondary" id="refreshSeries">' + (refreshRun.running ? "Stop updating" : "Update all my series now") + "</button></div>" +
+    '<div class="status-line" id="refreshStatus" role="status" aria-live="polite">' + escapeHtml(refreshRun.message || "") + "</div>" +
     "</section>" +
 
     '<section class="settings-section"><h4>Your data</h4>' +
@@ -2480,6 +2805,15 @@ function openSettingsSheet() {
     '<div class="button-row" style="justify-content:flex-start"><button class="primary" id="sheetClose">Done</button></div>'
   );
   document.getElementById("sheetClose").onclick = closeSheet;
+  document.getElementById("settingsImport").onclick = openImportSheet;
+  document.getElementById("refreshSeries").onclick = function () {
+    if (refreshRun.running) {
+      refreshRun.stopRequested = true;
+      setRefreshMessage("Stopping after this batch...");
+      return;
+    }
+    refreshAllSeries();
+  };
 
   sheet.querySelectorAll('input[name="colorMode"]').forEach(function (radio) {
     radio.onchange = function () {
@@ -2511,13 +2845,6 @@ function openSettingsSheet() {
     showToast(result.libraries.length ? "Libby will search " + result.libraries[0] : "Libraries cleared");
     render();
   };
-  sheet.querySelectorAll('input[name="readFormat"]').forEach(function (radio) {
-    radio.onchange = function () {
-      state.formatFilter = radio.value;
-      savePreference("formatFilter", state.formatFilter);
-      render();
-    };
-  });
   sheet.querySelectorAll("[data-link-choice]").forEach(function (checkbox) {
     checkbox.onchange = function () {
       const chosen = [];
@@ -2740,10 +3067,19 @@ function updateAccountRow() {
 }
 
 document.getElementById("accountButton").onclick = function () {
+  if (state.user && state.user.localTest) {
+    try {
+      sessionStorage.setItem("localSignedOut", "yes");
+    } catch (error) {
+      // Private browsing without storage: the reload below still shows the shelves.
+    }
+    window.location.reload();
+    return;
+  }
   if (state.user) {
     identity.logout();
   } else {
-    identity.open();
+    signIn();
   }
 };
 
@@ -2788,10 +3124,15 @@ async function start() {
     }).catch(function () {
       return {};
     });
-    if (session.localTest) {
-      state.user = { email: session.email + " (local test)", jwt: async function () { return ""; } };
+    if (session.localTest && localTestSignedOut()) {
+      state.user = null;
       updateAccountRow();
-      document.getElementById("accountButton").style.display = "none";
+      render();
+      return;
+    }
+    if (session.localTest) {
+      state.user = { email: session.email + " (local test)", localTest: true, jwt: async function () { return ""; } };
+      updateAccountRow();
       render();
       openLibrary();
       return;

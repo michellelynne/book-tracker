@@ -31,7 +31,7 @@ export const handler = async function (event, context) {
     }
   }
   // Marked books can sit in series you have no imported books in.
-  for (const markKey of Object.keys(library.manualMarks || {})) {
+  for (const markKey of Object.keys(Object.assign({}, library.manualMarks || {}, library.formatMarks || {}))) {
     const markedSeriesKey = markKey.split("#")[0];
     if (!seriesRecords[markedSeriesKey]) {
       const markedRecord = await getSeries(markedSeriesKey);
@@ -54,6 +54,7 @@ export const handler = async function (event, context) {
     libraries: library.libraries,
     seriesStates: library.seriesStates,
     manualMarks: library.manualMarks || {},
+    formatMarks: library.formatMarks || {},
     seriesFinished: library.seriesFinished || {},
     preferences: library.preferences || {},
     series: seriesRecords,

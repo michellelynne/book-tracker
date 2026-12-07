@@ -144,3 +144,22 @@ export async function getIndexedBook(indexKey) {
 export async function saveIndexedBook(indexKey, bookLink) {
   await catalogStore().setJSON("books/" + indexKey, bookLink);
 }
+
+// ---------- Admin ----------
+// Private documents only admins see, like the list of alpha invite requests. Kept in their own
+// store (not "readers") so they're never counted as a reader. Encrypted like reader documents.
+
+function adminStore() {
+  return openStore("admin");
+}
+
+export async function getAdminDocument(documentName, fallbackValue) {
+  const stored = await openValue(await withConsistencyFallback(function () {
+    return adminStore().get(documentName, { type: "json" });
+  }));
+  return stored || fallbackValue;
+}
+
+export async function saveAdminDocument(documentName, value) {
+  await adminStore().setJSON(documentName, await sealValue(value));
+}

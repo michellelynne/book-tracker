@@ -48,6 +48,86 @@ function render(stats) {
   statsElement.innerHTML = html;
 }
 
+/* ---------- Alpha invite requests ---------- */
+
+let adminToken = "";
+
+function requestRowHtml(request) {
+  const apps = (request.apps || []).map(function (appName) {
+    return { libby: "Libby", goodreads: "Goodreads", storygraph: "StoryGraph" }[appName] || appName;
+  }).join(", ");
+  const decided = request.status !== "pending";
+  return (
+    '<li class="request-row">' +
+    '<div class="request-who"><strong>' + escapeHtml(request.name || "(no name)") + "</strong> " + escapeHtml(request.email) + "</div>" +
+    '<div class="request-meta">Asked ' + escapeHtml(new Date(request.requestedAt).toLocaleDateString()) + (apps ? " · Uses " + escapeHtml(apps) : "") + "</div>" +
+    (request.note ? '<p class="request-note">' + escapeHtml(request.note) + "</p>" : "") +
+    (decided
+      ? '<div class="request-meta">' + (request.status === "approved" ? "Approved, invite sent " : "Declined ") + escapeHtml(new Date(request.decidedAt).toLocaleDateString()) + "</div>"
+      : '<div class="button-row" style="justify-content:flex-start"><button class="primary" data-request="' + escapeHtml(request.id) + '" data-decision="approve">Approve and send invite</button>' +
+        '<button class="secondary" data-request="' + escapeHtml(request.id) + '" data-decision="decline">Decline</button></div>') +
+    "</li>"
+  );
+}
+
+function requestsHtml(requestList) {
+  const requests = (requestList.requests || []).slice().sort(function (firstRequest, secondRequest) {
+    return String(secondRequest.requestedAt).localeCompare(String(firstRequest.requestedAt));
+  });
+  const pending = requests.filter(function (request) {
+    return request.status === "pending";
+  });
+  const decided = requests.filter(function (request) {
+    return request.status !== "pending";
+  });
+  return (
+    '<section class="stat-section" id="alphaRequests"><h2>Alpha invite requests</h2>' +
+    '<p class="note" style="margin-top:0">Approving emails the person an invite link to create their account. Declining sends nothing.</p>' +
+    '<p class="status-line" id="requestStatus" role="status"></p>' +
+    (pending.length ? '<ul class="request-list">' + pending.map(requestRowHtml).join("") + "</ul>" : "<p>No requests waiting.</p>") +
+    (decided.length ? "<details><summary>Approved and declined (" + decided.length + ")</summary><ul class=\"request-list\">" + decided.map(requestRowHtml).join("") + "</ul></details>" : "") +
+    "</section>"
+  );
+}
+
+async function loadRequests() {
+  const response = await fetch("/api/alpha-requests", { headers: adminToken ? { Authorization: "Bearer " + adminToken } : {} });
+  if (!response.ok) {
+    return;
+  }
+  const requestList = await response.json();
+  const existing = document.getElementById("alphaRequests");
+  if (existing) {
+    existing.outerHTML = requestsHtml(requestList);
+  } else {
+    statsElement.insertAdjacentHTML("afterbegin", requestsHtml(requestList));
+  }
+  document.querySelectorAll("[data-request]").forEach(function (button) {
+    button.onclick = async function () {
+      button.disabled = true;
+      const statusLine = document.getElementById("requestStatus");
+      statusLine.textContent = button.dataset.decision === "approve" ? "Sending the invite..." : "Declining...";
+      const decisionResponse = await fetch("/api/alpha-requests", {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, adminToken ? { Authorization: "Bearer " + adminToken } : {}),
+        body: JSON.stringify({ id: button.dataset.request, decision: button.dataset.decision })
+      });
+      const result = await decisionResponse.json().catch(function () {
+        return {};
+      });
+      if (!decisionResponse.ok) {
+        statusLine.textContent = result.error || "That didn't work. Try again.";
+        button.disabled = false;
+        return;
+      }
+      await loadRequests();
+      document.getElementById("requestStatus").textContent = result.invite === "already-registered"
+        ? "Approved. " + result.request.email + " already has an account, so no invite was needed."
+        : result.request.status === "approved" ? "Invite sent to " + result.request.email + "." : "Declined " + result.request.email + ".";
+    };
+  });
+}
+
 async function loadStats(token) {
   const response = await fetch("/api/admin-stats", {
     headers: token ? { Authorization: "Bearer " + token } : {}
@@ -63,6 +143,8 @@ async function loadStats(token) {
     return;
   }
   render(payload);
+  adminToken = token;
+  await loadRequests();
 }
 
 async function start() {

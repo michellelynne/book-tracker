@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "timeline": [
+    { "cover": { "url": "https://img1.od-cdn.com/example/lantern.jpg", "color": "#2B4C6F", "format": "ebook" },
+      "title": { "text": "The Lantern Keeper", "url": "https://share.libbyapp.com/title/9001", "titleId": "9001" },
+      "author": "Ada Finch", "publisher": "Example House", "isbn": "9781250000014", "timestamp": 1704100000000,
+      "activity": "Borrowed", "details": " 21 days ", "library": { "text": "Example City Library", "url": "https://libbyapp.com/library/examplecity", "key": "examplecity" } },
+    { "cover": { "url": "https://img1.od-cdn.com/example/lantern-audio.jpg", "color": "#2B4C6F", "format": "audiobook" },
+      "title": { "text": "The Lantern Keeper", "url": "https://share.libbyapp.com/title/9002", "titleId": "9002" },
+      "author": "Ada Finch", "publisher": "Example House Audio", "isbn": "9781250000090", "timestamp": 1706800000000,
+      "activity": "Borrowed", "details": " 14 days ", "library": { "text": "Example County Library", "url": "https://libbyapp.com/library/examplecounty", "key": "examplecounty" } },
+    { "cover": { "url": "https://img1.od-cdn.com/example/tide.jpg", "color": "#7A3B2E", "format": "audiobook" },
+      "title": { "text": "Tide & Ember: A Novel", "url": "https://share.libbyapp.com/title/9003", "titleId": "9003" },
+      "author": "Ada Finch", "publisher": "Example House Audio", "isbn": "9781250000021", "timestamp": 1712000000000,
+      "activity": "Borrowed", "details": " 21 days ", "library": { "text": "Example City Library", "url": "https://libbyapp.com/library/examplecity", "key": "examplecity" } },
+    { "cover": { "url": "https://img1.od-cdn.com/example/salt.jpg", "color": "#445566", "format": "ebook" },
+      "title": { "text": "Salt, Stone, and Starlight", "url": "https://share.libbyapp.com/title/9004", "titleId": "9004" },
+      "author": "Ada Finch", "publisher": "Example House", "isbn": "9781250000038", "timestamp": 1714000000000,
+      "activity": "Placed hold", "details": "", "library": { "text": "Example City Library", "url": "https://libbyapp.com/library/examplecity", "key": "examplecity" } },
+    { "cover": { "url": "https://img1.od-cdn.com/example/mag.jpg", "color": "#111111", "format": "magazine" },
+      "title": { "text": "Example Monthly", "url": "https://share.libbyapp.com/title/9005", "titleId": "9005" },
+      "author": "Various", "publisher": "Example Media", "isbn": "", "timestamp": 1714100000000,
+      "activity": "Borrowed", "details": " 7 days ", "library": { "text": "Example City Library", "url": "https://libbyapp.com/library/examplecity", "key": "examplecity" } }
+  ]
+}

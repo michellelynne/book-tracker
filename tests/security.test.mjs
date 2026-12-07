@@ -52,7 +52,9 @@ test(".env files are never committed", function () {
 });
 
 test("every private endpoint requires sign-in", function () {
-  const publicEndpoints = ["local-session.mjs", "scheduled-check.mjs"];
+  // submission-created runs for Netlify form submissions (the alpha request form, filled in by
+  // people who aren't signed in yet); it can only add a pending request that an admin must approve.
+  const publicEndpoints = ["local-session.mjs", "scheduled-check.mjs", "submission-created.mjs"];
   const problems = [];
   fs.readdirSync(path.join(projectRoot, "netlify/functions")).forEach(function (fileName) {
     if (publicEndpoints.includes(fileName)) {
@@ -121,4 +123,9 @@ test("links that open a new tab can't reach back into the app", function () {
     });
   });
   assert.deepEqual(problems, []);
+});
+
+test("alpha invite requests are admins only", function () {
+  const text = fs.readFileSync(path.join(projectRoot, "netlify/functions/alpha-requests.mjs"), "utf8");
+  assert.match(text, /if \(!isAdmin\(user\)\)\s*\{\s*return jsonResponse\(403/);
 });

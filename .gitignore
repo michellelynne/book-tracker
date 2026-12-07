@@ -5,3 +5,6 @@ node_modules/
 local-data/
 *.bak
 *.tmp
+
+# Browser test reports and failure screenshots
+test-reports/
