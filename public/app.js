@@ -917,7 +917,8 @@ function signedOutHtml() {
   return (
     '<div class="empty signed-out">' +
     "<h2>Never miss the next book</h2>" +
-    "<p>Bring in your reading history, and Sequel Keeper shelves every book by series, shows what you haven't read yet, and keeps you posted when the next one is coming.</p>" +
+    "<p>Bring in your reading history, and Sequel Keeper organizes every book by world and series. It shows what you haven't read yet, and keeps you posted when the next one is coming. Never miss the next book again!</p>" +
+    '<p class="already-invited">Already invited? <button class="secondary" id="signInCta">Sign in</button></p>' +
     '<section class="alpha-request" aria-labelledby="alphaHeading">' +
     '<h3 id="alphaHeading">Join the alpha</h3>' +
     '<p id="alphaIntro">Sequel Keeper is invite-only while it\'s in alpha. Ask to join, and you\'ll get an email with a link to create your account once you\'re approved.</p>' +
@@ -936,7 +937,6 @@ function signedOutHtml() {
     "</form>" +
     '<p class="form-done hidden" id="alphaDone" role="status" tabindex="-1">Thanks! Your request is in. You\'ll get an email with a link to create your account once you\'re approved.</p>' +
     "</section>" +
-    '<p class="already-invited">Already invited? <button class="secondary" id="signInCta">Sign in</button></p>' +
     "</div>"
   );
 }
