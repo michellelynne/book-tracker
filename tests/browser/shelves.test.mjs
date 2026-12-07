@@ -83,3 +83,71 @@ test("the list view shows a cover for every series and world", async function (c
     assert.ok(lanternCover, "The Lantern Saga shows its first book's cover");
   });
 });
+
+// Every series name on the page (name plates, including worlds), in order.
+function shownSeries(page) {
+  return page.$$eval(".cubby .plate-name", (plates) => plates.map((plate) => plate.textContent.trim()));
+}
+
+async function search(page, text) {
+  await page.fill("#searchBox", text);
+  await page.waitForFunction((expected) => {
+    const box = document.getElementById("searchBox");
+    return box && box.value === expected && box === document.activeElement && (!expected || document.getElementById("searchCount").textContent.includes(expected.trim()));
+  }, text);
+}
+
+test("search finds series by author, book title, series name and world name", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await search(page, "zoe abbott");
+    assert.deepEqual(await shownSeries(page), ["The Zephyr Files"], "author");
+    await search(page, "drowned bell");
+    assert.deepEqual(await shownSeries(page), ["The Lantern Saga"], "a book title");
+    await search(page, "quiet harbor");
+    assert.deepEqual(await shownSeries(page), ["A Quiet Harbor"], "a series name");
+    await search(page, "kingdom of wells");
+    assert.deepEqual(await shownSeries(page), ["Kingdom of Wells"], "a world name shows the whole world");
+    assert.match(await page.textContent("#searchCount"), /2 series match/);
+  });
+});
+
+test("search ignores case and punctuation, and needs every word", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await search(page, "FINCH, lantern!");
+    assert.deepEqual(await shownSeries(page), ["The Lantern Saga"]);
+    await search(page, "finch zephyr");
+    assert.deepEqual(await shownSeries(page), []);
+    assert.match(await page.textContent("#library"), /No series match/);
+  });
+});
+
+test("clearing the search shows everything again, and keeps typing in the box", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    const allSeries = await shownSeries(page);
+    await page.click("#searchBox");
+    await page.keyboard.type("tide", { delay: 30 });
+    await page.waitForFunction(() => /series match/.test(document.getElementById("searchCount").textContent));
+    assert.equal(await page.inputValue("#searchBox"), "tide", "nothing typed was lost while the shelves redrew");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.getElementById("searchBox").value === "");
+    assert.deepEqual(await shownSeries(page), allSeries);
+  });
+});
+
+test("search works in the list view and in Next up", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await page.click('[data-layout="list"]');
+    await page.waitForSelector(".list-row");
+    await search(page, "zephyr");
+    const listNames = await page.$$eval(".list-name", (names) => names.map((name) => name.textContent.trim()));
+    assert.deepEqual(listNames, ["The Zephyr Files"]);
+    await page.click('[data-view="next"]');
+    await page.waitForSelector("#searchBox");
+    assert.equal(await page.inputValue("#searchBox"), "zephyr", "the search stays when you switch tabs");
+    assert.doesNotMatch(await page.textContent("#library"), /Lantern/);
+  });
+});

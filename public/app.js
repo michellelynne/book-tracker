@@ -15,6 +15,7 @@ const state = {
   statusFilter: "all",
   formatFilter: "any",
   genreFilter: "",
+  searchQuery: "",
   sortOrder: "to-read",
   shelfSize: "medium",
   layout: "shelf",
@@ -1101,12 +1102,16 @@ function render() {
     return !state.genreFilter || (seriesRecord.genres || []).includes(state.genreFilter);
   };
   visible = visible.filter(function (item) {
-    return genreMatches(item.record);
+    return genreMatches(item.record) && seriesMatchesSearch(item.record);
   });
   visible = sortSeries(visible, index);
+  const searchedNextBooks = nextBooks.filter(function (nextItem) {
+    return genreMatches(nextItem.seriesRecord) && seriesMatchesSearch(nextItem.seriesRecord);
+  });
 
   const unmatchedCount = state.books.filter(needsLookup).length;
-  let html = "";
+  // Search comes first, so it's the first thing you reach on a phone.
+  let html = searchBarHtml(state.view === "next" ? searchedNextBooks.length : visible.length);
   if (state.view === "all" && active.length) {
     html = html + statusKeyHtml(active);
   }
@@ -1121,13 +1126,11 @@ function render() {
   }).slice(0, 12);
   html = html + viewBarHtml(genreNames);
   if (state.view === "next") {
-    html = html + nextUpHtml(nextBooks.filter(function (nextItem) {
-      return genreMatches(nextItem.seriesRecord);
-    }));
+    html = html + nextUpHtml(searchedNextBooks);
   } else if (!visible.length) {
     const messages = {
-      all: state.statusFilter === "all" ? "No series yet. Once series are found they'll be shelved here." : "No series match this filter right now.",
-      archive: "Your archive is empty. Archived series stay archived, even when you import again."
+      all: state.searchQuery.trim() ? "No series match \u201c" + escapeHtml(state.searchQuery.trim()) + "\u201d. Try an author, a book title, or fewer words." : state.statusFilter === "all" ? "No series yet. Once series are found they'll be shelved here." : "No series match this filter right now.",
+      archive: state.searchQuery.trim() ? "No archived series match \u201c" + escapeHtml(state.searchQuery.trim()) + "\u201d." : "Your archive is empty. Archived series stay archived, even when you import again."
     };
     html = html + '<div class="empty"><p>' + messages[state.view] + "</p></div>";
   } else {
@@ -1212,6 +1215,7 @@ function render() {
     };
   }
   setUpShelfKeyboard();
+  wireSearch();
   const sizeSelect = document.getElementById("shelfSize");
   if (sizeSelect) {
     sizeSelect.onchange = function () {
@@ -1429,6 +1433,91 @@ function activeFilterCount() {
     count = count + 1;
   }
   return count;
+}
+
+/* ---------- Search ---------- */
+
+// Lowercase, accents and punctuation removed, so "Valdemar's" finds "Valdemar" and "café" finds "cafe".
+function searchText(text) {
+  return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// A series matches when every word of the search appears in its name, its world's name, its
+// author, or any of its book titles. "lackey arrows" finds Valdemar's Arrows trilogy.
+function seriesMatchesSearch(seriesRecord) {
+  const words = searchText(state.searchQuery).split(" ").filter(Boolean);
+  if (!words.length) {
+    return true;
+  }
+  const worldRecord = seriesRecord.universeKey ? state.series[seriesRecord.universeKey] : null;
+  const haystack = " " + searchText([
+    seriesRecord.name,
+    seriesRecord.universeName,
+    worldRecord ? worldRecord.name : "",
+    seriesRecord.author
+  ].concat((seriesRecord.books || []).map(function (seriesBook) {
+    return seriesBook.title;
+  })).join(" ")) + " ";
+  return words.every(function (word) {
+    return haystack.includes(word);
+  });
+}
+
+function searchBarHtml(matchCount) {
+  const query = state.searchQuery;
+  return (
+    '<div class="search-bar" role="search">' +
+    '<label class="visually-hidden" for="searchBox">Search your series</label>' +
+    '<input class="text-input" type="search" id="searchBox" placeholder="Search by author, book, series or world" value="' + escapeHtml(query) + '" autocomplete="off" aria-describedby="searchCount">' +
+    (query ? '<button class="link-button" id="clearSearch">Clear search</button>' : "") +
+    '<span class="search-count" id="searchCount" role="status">' +
+    (query.trim() ? matchCount + (matchCount === 1 ? " series matches" : " series match") + " \u201c" + escapeHtml(query.trim()) + "\u201d" : "") +
+    "</span></div>"
+  );
+}
+
+let searchTimer = null;
+function wireSearch() {
+  const searchBox = document.getElementById("searchBox");
+  if (!searchBox) {
+    return;
+  }
+  searchBox.oninput = function () {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      state.searchQuery = searchBox.value;
+      render();
+      // The page is redrawn, so put the cursor back where it was.
+      const redrawnBox = document.getElementById("searchBox");
+      if (redrawnBox) {
+        redrawnBox.focus();
+        redrawnBox.setSelectionRange(redrawnBox.value.length, redrawnBox.value.length);
+      }
+    }, 200);
+  };
+  searchBox.onkeydown = function (event) {
+    if (event.key === "Escape" && searchBox.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      state.searchQuery = "";
+      render();
+      const redrawnBox = document.getElementById("searchBox");
+      if (redrawnBox) {
+        redrawnBox.focus();
+      }
+    }
+  };
+  const clearButton = document.getElementById("clearSearch");
+  if (clearButton) {
+    clearButton.onclick = function () {
+      state.searchQuery = "";
+      render();
+      const redrawnBox = document.getElementById("searchBox");
+      if (redrawnBox) {
+        redrawnBox.focus();
+      }
+    };
+  }
 }
 
 function viewBarHtml(genreNames) {
