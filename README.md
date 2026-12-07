@@ -74,6 +74,8 @@ Edit the `schedule` line in `netlify.toml` (for example `@daily`, `@weekly`, or 
 
 Run only the accessibility scan with `npm run test:accessibility`.
 
+`npm test` and `npm run test:browser` show a running count ("Tests: 12 of 46") and then a summary, naming only tests that failed or were skipped. `npm run test:verbose` lists every test by name.
+
 `npm run test:browser` runs the browser tests: the real pages in Chrome against a stand-in server with a made-up library (`tests/browser`). They cover the shelves, book and series pages, worlds, sorting, Settings, imports, restore, the signed-out alpha form and the admin requests list. The report, with a screenshot of any failure, is `test-reports/browser/index.html`. `npm run test:all` runs everything.
 
 ### Tests run on every push
