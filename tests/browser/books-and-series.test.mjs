@@ -129,3 +129,15 @@ test("sorting a whole world by story timeline puts the earliest story first", as
     assert.deepEqual(sectionNames, ["Wells: Tales", "Wells: The Gate Trilogy"]);
   });
 });
+
+test("the close button doesn't cover the next-book button", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await openBook(page, "hardcover-101", 2);
+    const nextBox = await page.locator("#bookNext").boundingBox();
+    const closeBox = await page.locator("#sheetX").boundingBox();
+    const overlaps = !(nextBox.x + nextBox.width <= closeBox.x || closeBox.x + closeBox.width <= nextBox.x ||
+      nextBox.y + nextBox.height <= closeBox.y || closeBox.y + closeBox.height <= nextBox.y);
+    assert.equal(overlaps, false);
+  });
+});

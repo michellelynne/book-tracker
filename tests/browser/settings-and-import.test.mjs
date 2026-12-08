@@ -88,3 +88,43 @@ test("a Libby Spreadsheet export gets a clear message instead of an import", asy
     assert.equal(suite.server.callsTo("import-books").length, 0);
   });
 });
+
+test("a new account can restore a backup from the empty page, even a big one", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.emptyLibrary();
+    await page.goto(suite.server.url + "/");
+    await page.waitForSelector("#emptyImport");
+    assert.match(await page.textContent("#library"), /Restore your backup/);
+    await page.setInputFiles("#emptyRestore", {
+      name: "sequel-keeper-backup.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(suite.server.backupOfFakeLibrary()))
+    });
+    await page.waitForSelector(".cubby");
+    assert.equal(suite.server.callsTo("restore-data").length, 2, "the restore kept going until every series was saved");
+    const secondUpload = suite.server.callsTo("restore-data")[1].body;
+    assert.equal(secondUpload.books.length, 0, "books are only sent once");
+    assert.equal(Object.keys(secondUpload.series).length, 3, "the second call only sends the series still to save");
+  });
+});
+
+test("the empty page also opens Add books and Settings", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.emptyLibrary();
+    await page.goto(suite.server.url + "/");
+    await page.click("#emptyImport");
+    await page.waitForSelector("[data-import-source]");
+    await page.click("#sheetX");
+    await page.click("#emptySettings");
+    await page.waitForSelector("#sheet #refreshSeries");
+  });
+});
+
+test("Settings has a Sign out button", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await openSettings(page);
+    await page.click("#settingsSignOut");
+    await page.waitForSelector("#signInCta");
+  });
+});

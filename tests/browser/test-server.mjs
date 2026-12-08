@@ -79,6 +79,19 @@ const apiHandlers = {
     const books = body.books || [];
     return { added: books.length, total: library.books.length + books.length };
   },
+  // A big backup is restored over several calls: this one says 3 series are left the first time.
+  "restore-data": function (library, body, alphaRequests, serverState) {
+    serverState.restoreCalls = serverState.restoreCalls + 1;
+    const partial = serverState.restoreCalls === 1;
+    if ((body.books || []).length) {
+      library.books = body.books;
+    }
+    library.series = Object.assign({}, library.series, body.series || {});
+    const seriesKeys = Object.keys(body.series || {});
+    // The first call saves all but three series; the second saves the rest.
+    const doneKeys = partial ? seriesKeys.slice(0, Math.max(0, seriesKeys.length - 3)) : seriesKeys;
+    return { booksAdded: (body.books || []).length, seriesAdded: doneKeys.length, seriesRemaining: seriesKeys.length - doneKeys.length, doneKeys: doneKeys, partial: partial, totalBooks: library.books.length };
+  },
   "find-series": function () {
     return { remaining: 0, processed: 0 };
   },
@@ -125,6 +138,7 @@ function readFormBody(request) {
 export async function startTestServer() {
   let library = buildFakeLibrary();
   let alphaRequests = sampleAlphaRequests();
+  const serverState = { restoreCalls: 0 };
   const calls = [];
   const server = http.createServer(async function (request, response) {
     const requestPath = decodeURIComponent(request.url.split("?")[0]);
@@ -134,7 +148,7 @@ export async function startTestServer() {
       calls.push({ name: name, body: body });
       const handler = apiHandlers[name];
       response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify(handler ? handler(library, body, alphaRequests) : {}));
+      response.end(JSON.stringify(handler ? handler(library, body, alphaRequests, serverState) : {}));
       return;
     }
     // Netlify Forms: a form posted to a page is recorded as "form:<form-name>".
@@ -169,7 +183,47 @@ export async function startTestServer() {
     reset: function () {
       library = buildFakeLibrary();
       alphaRequests = sampleAlphaRequests();
+      serverState.restoreCalls = 0;
       calls.length = 0;
+    },
+    // A book that's in the world but in none of its smaller series is linked to the world's own
+    // record, which then loads as an ordinary series (like Sartorias-deles).
+    // The same series again under a translation's name in another script, with one of the
+    // reader's books linked to it (like 死亡之門 and The Death Gate Cycle).
+    addForeignDuplicateSeries: function () {
+      library.series["hardcover-109"] = {
+        seriesKey: "hardcover-109", name: "灯塔传奇", author: "Ada Finch", status: "ongoing", lastCheckedAt: "2026-11-01T00:00:00.000Z",
+        books: [
+          { position: 1, title: "Le Gardien du Phare", releaseDate: "2019-01-15" },
+          { position: 2, title: "Marea y Brasa", releaseDate: "2020-01-15" },
+          { position: 3, title: "Sal y Estrellas", releaseDate: "2021-01-15" },
+          { position: 4, title: "La Cloche Noyée", releaseDate: "2022-01-15" }
+        ]
+      };
+      library.books.find((book) => book.key === "tide-ember-finch").link = { seriesKey: "hardcover-109", position: 2, version: 2 };
+    },
+    renameWorld: function (newName) {
+      library.series["hardcover-200"].name = newName;
+      ["hardcover-201", "hardcover-202"].forEach(function (seriesKey) {
+        library.series[seriesKey].universeName = newName;
+      });
+    },
+    linkBookToWorldItself: function () {
+      const world = library.series["hardcover-200"];
+      delete world.isUniverse;
+      world.books = world.books.concat([{ position: 7, title: "A Tale Apart", releaseDate: "2018-03-01" }]);
+      library.books.push({ key: "tale-apart-wells", title: "A Tale Apart", author: "Cara Wells", isbns: [], formats: ["ebook"], lastDate: "2021-03-01", link: { seriesKey: "hardcover-200", position: 7, version: 2 } });
+    },
+    // For tests of a brand-new account: no books yet.
+    emptyLibrary: function () {
+      library.books = [];
+      library.series = {};
+      library.manualMarks = {};
+    },
+    // What a backup download of the fake library looks like.
+    backupOfFakeLibrary: function () {
+      const fake = buildFakeLibrary();
+      return { format: "book-tracker-export", version: 1, exportedAt: new Date().toISOString(), books: fake.books, libraries: fake.libraries, seriesStates: fake.seriesStates, manualMarks: fake.manualMarks, formatMarks: {}, seriesFinished: {}, preferences: {}, series: fake.series };
     },
     close: function () {
       return new Promise(function (resolve) {

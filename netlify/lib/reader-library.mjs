@@ -45,6 +45,36 @@ export async function changeSeriesState(library, seriesKey, newState) {
   await saveWatchedSeries(watchedSeries);
 }
 
+// Many state changes at once (a backup restore can hold hundreds): the shared watched-series
+// list is read and saved once instead of once per series.
+export async function changeSeriesStates(library, changes) {
+  if (!changes.length) {
+    return;
+  }
+  const watchedSeries = await getWatchedSeries();
+  let watchedChanged = false;
+  changes.forEach(function (change) {
+    const previousState = library.seriesStates[change.seriesKey];
+    library.seriesStates[change.seriesKey] = change.state;
+    const wasChecked = isChecked(previousState);
+    const nowChecked = isChecked(change.state);
+    if (wasChecked === nowChecked) {
+      return;
+    }
+    const currentCount = watchedSeries[change.seriesKey] || 0;
+    const newCount = nowChecked ? currentCount + 1 : Math.max(0, currentCount - 1);
+    if (newCount === 0) {
+      delete watchedSeries[change.seriesKey];
+    } else {
+      watchedSeries[change.seriesKey] = newCount;
+    }
+    watchedChanged = true;
+  });
+  if (watchedChanged) {
+    await saveWatchedSeries(watchedSeries);
+  }
+}
+
 // New series start as "watching". A series the reader already archived or muted keeps that
 // state forever, so re-imports never ask again.
 export async function rememberNewSeries(library, seriesKey) {

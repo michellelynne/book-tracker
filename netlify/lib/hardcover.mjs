@@ -230,14 +230,14 @@ const LATIN_TITLE = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u;
 
 // Which of these books have an edition in the preferred language. Returns null when Hardcover
 // can't answer, so callers fall back to checking the title's alphabet.
-async function booksInPreferredLanguage(bookIds) {
+export async function booksInPreferredLanguage(bookIds) {
   try {
     const result = await runQuery(BOOKS_IN_LANGUAGE, { bookIds: bookIds, languageCode: PREFERRED_LANGUAGE });
-    const bookIds = new Set();
+    const englishBookIds = new Set();
     const asins = {};
     const isbns = {};
     (result.editions || []).forEach(function (edition) {
-      bookIds.add(edition.book_id);
+      englishBookIds.add(edition.book_id);
       // Kindle editions have ASINs starting with B0; prefer those for "buy on Kindle" links.
       const asin = String(edition.asin || "").trim().toUpperCase();
       if (/^B0[A-Z0-9]{8}$/.test(asin) && !asins[edition.book_id]) {
@@ -249,9 +249,9 @@ async function booksInPreferredLanguage(bookIds) {
         isbns[edition.book_id] = isbn;
       }
     });
-    bookIds.asins = asins;
-    bookIds.isbns = isbns;
-    return bookIds;
+    englishBookIds.asins = asins;
+    englishBookIds.isbns = isbns;
+    return englishBookIds;
   } catch (error) {
     console.warn("Language check failed, falling back to the title's alphabet: " + error.message);
     return null;

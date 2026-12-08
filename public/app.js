@@ -15,6 +15,7 @@ const state = {
   statusFilter: "all",
   formatFilter: "any",
   genreFilter: "",
+  searchQuery: "",
   sortOrder: "to-read",
   shelfSize: "medium",
   layout: "shelf",
@@ -476,12 +477,60 @@ function fillMissingAuthors(seriesRecords, books) {
   return seriesRecords;
 }
 
+// Hardcover sometimes has the same series twice: once under its English name, and once under a
+// translation's name in another script (The Death Gate Cycle and 死亡之門). If a book got linked
+// to the translated copy, the series showed up twice. The copy with a non-Latin name is dropped
+// when the same author has a Latin-named series with the same numbered books, and your books in
+// it move to that series at the same number.
+function mergeForeignDuplicateSeries(seriesRecords, books) {
+  const records = Object.values(seriesRecords).filter(function (seriesRecord) {
+    return Array.isArray(seriesRecord.books) && !seriesRecord.isUniverse;
+  });
+  const authorKey = function (seriesRecord) {
+    return String(seriesRecord.author || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  };
+  const positionsOf = function (seriesRecord) {
+    return new Set(seriesRecord.books.map(function (seriesBook) {
+      return String(seriesBook.position);
+    }));
+  };
+  records.forEach(function (foreignRecord) {
+    if (LATIN_TITLE.test(foreignRecord.name || "") || !authorKey(foreignRecord)) {
+      return;
+    }
+    const foreignPositions = positionsOf(foreignRecord);
+    const match = records.find(function (candidate) {
+      if (candidate === foreignRecord || !LATIN_TITLE.test(candidate.name || "") || authorKey(candidate) !== authorKey(foreignRecord)) {
+        return false;
+      }
+      const candidatePositions = positionsOf(candidate);
+      let shared = 0;
+      foreignPositions.forEach(function (position) {
+        if (candidatePositions.has(position)) {
+          shared = shared + 1;
+        }
+      });
+      return foreignPositions.size > 0 && shared / foreignPositions.size >= 0.8;
+    });
+    if (!match) {
+      return;
+    }
+    books.forEach(function (book) {
+      if (book.link && book.link.seriesKey === foreignRecord.seriesKey) {
+        book.link = Object.assign({}, book.link, { seriesKey: match.seriesKey, universeKey: match.universeKey || null });
+      }
+    });
+    delete seriesRecords[foreignRecord.seriesKey];
+  });
+  return seriesRecords;
+}
+
 async function loadLibrary() {
   const payload = await api("library");
   state.books = payload.books || [];
   state.libraries = payload.libraries || [];
   state.seriesStates = payload.seriesStates || {};
-  state.series = fillMissingAuthors(hideOtherLanguageBooks(payload.series || {}), payload.books || []);
+  state.series = mergeForeignDuplicateSeries(fillMissingAuthors(hideOtherLanguageBooks(payload.series || {}), state.books), state.books);
   state.manualMarks = payload.manualMarks || {};
   state.formatMarks = payload.formatMarks || {};
   state.seriesFinished = payload.seriesFinished || {};
@@ -835,33 +884,136 @@ function sortSeries(items, index) {
 
 // Keeps the sorted order, but pulls series from the same world (Valdemar's trilogies) together,
 // at the spot where the world's first series appears.
-function groupIntoWorlds(sortedItems) {
+// A world's name without Hardcover's ordering note: "Sartorias-deles (Timeline Order)" shows
+// as "Sartorias-deles".
+function worldDisplayName(name) {
+  return String(name || "").replace(/\s*\((?:publication|timeline|chronological|reading|story|internal)?\s*order\)\s*$/i, "").trim() || String(name || "");
+}
+
+// How many series a world group holds, not counting its "Other books in this world".
+function worldSeriesCount(group) {
+  return group.items.filter(function (item) {
+    return !item.record.worldItself;
+  }).length;
+}
+
+// Series in a world (like Valdemar) share one group. Some books belong to the world but to none
+// of its smaller series; they're linked to the world's own record, which then shows up as a
+// series too. That record joins its world's group holding only those leftover books, instead of
+// getting a second cubby that repeats every book in the world.
+function groupIntoWorlds(sortedItems, index) {
   const groups = [];
   const groupsByWorld = {};
+  const worldKeys = new Set();
   sortedItems.forEach(function (item) {
+    if (item.record.universeKey) {
+      worldKeys.add(item.record.universeKey);
+    }
+  });
+  const groupFor = function (worldKey, worldName) {
+    if (!groupsByWorld[worldKey]) {
+      groupsByWorld[worldKey] = { worldKey: worldKey, worldName: worldDisplayName(worldName), items: [] };
+      groups.push(groupsByWorld[worldKey]);
+    }
+    return groupsByWorld[worldKey];
+  };
+  const worldItselfItems = [];
+  sortedItems.forEach(function (item) {
+    if (worldKeys.has(item.record.seriesKey)) {
+      worldItselfItems.push(item);
+      groupFor(item.record.seriesKey, item.record.name);
+      return;
+    }
     const worldKey = item.record.universeKey;
     if (!worldKey) {
       groups.push({ items: [item] });
       return;
     }
-    if (!groupsByWorld[worldKey]) {
-      groupsByWorld[worldKey] = { worldKey: worldKey, worldName: item.record.universeName, items: [] };
-      groups.push(groupsByWorld[worldKey]);
+    groupFor(worldKey, item.record.universeName).items.push(item);
+  });
+  // The world's own record keeps only books no smaller series on the shelf already holds.
+  worldItselfItems.forEach(function (item) {
+    const group = groupsByWorld[item.record.seriesKey];
+    const titlesInSeries = new Set();
+    group.items.forEach(function (seriesItem) {
+      seriesItem.record.books.forEach(function (seriesBook) {
+        titlesInSeries.add(normalizeTitle(seriesBook.title));
+      });
+    });
+    const otherBooks = item.record.books.filter(function (seriesBook) {
+      return !titlesInSeries.has(normalizeTitle(seriesBook.title));
+    });
+    if (!otherBooks.length) {
+      return;
     }
-    groupsByWorld[worldKey].items.push(item);
+    const otherRecord = Object.assign({}, item.record, { books: otherBooks, name: "Other books in this world", worldItself: true });
+    group.items.push(Object.assign({}, item, {
+      record: otherRecord,
+      summary: index ? seriesSummary(otherRecord, index) : item.summary
+    }));
   });
   groups.forEach(function (group) {
     if (group.worldKey && group.items.length === 1) {
       group.single = true;
     }
   });
-  return groups;
+  return groups.filter(function (group) {
+    return group.items.length;
+  });
 }
 
 /* ---------- Signed out: request an alpha invite ---------- */
 
 // Sequel Keeper is invite-only during the alpha. People ask to join with this form (a Netlify
 // form, so you get an email); you approve them on the admin page, which emails them an invite.
+// What this browser remembers about the visitor, so a returning reader sees Sign in first instead
+// of the alpha form: "account" once they've signed in here, "requested" once they've asked to join.
+// Kept in localStorage (never sent anywhere); clearing site data resets it.
+function rememberedVisitor() {
+  try {
+    return localStorage.getItem("sequelKeeperVisitor") || "";
+  } catch (error) {
+    return "";
+  }
+}
+
+function rememberVisitor(kind) {
+  try {
+    // An account outranks a request.
+    if (kind === "account" || rememberedVisitor() !== "account") {
+      localStorage.setItem("sequelKeeperVisitor", kind);
+    }
+  } catch (error) {
+    // Without storage, the alpha form shows first; Sign in is still right there.
+  }
+}
+
+// Signed out: returning readers get Sign in first; everyone else gets the alpha form.
+function signedOutView() {
+  const visitor = state.showAlphaForm ? "" : rememberedVisitor();
+  if (visitor === "account") {
+    return (
+      '<div class="empty signed-out">' +
+      "<h2>Welcome back</h2>" +
+      "<p>Sign in to see your shelves.</p>" +
+      '<div class="button-row"><button class="primary" id="signInCta">Sign in</button></div>' +
+      '<p class="note">Not you, or new here? <button class="link-button" id="showAlphaForm">Ask to join the alpha</button></p>' +
+      "</div>"
+    );
+  }
+  if (visitor === "requested") {
+    return (
+      '<div class="empty signed-out">' +
+      "<h2>Your request is in</h2>" +
+      "<p>You'll get an email with a link to create your account once you're approved. The link opens Sequel Keeper, where you choose your password.</p>" +
+      '<p class="already-invited">Already invited? <button class="secondary" id="signInCta">Sign in</button></p>' +
+      '<p class="note"><button class="link-button" id="showAlphaForm">Send another request</button></p>' +
+      "</div>"
+    );
+  }
+  return signedOutHtml();
+}
+
 function signedOutHtml() {
   const appBox = function (value, label) {
     return '<label class="choice"><input type="checkbox" name="uses_' + value + '" value="yes"> ' + label + "</label>";
@@ -869,10 +1021,11 @@ function signedOutHtml() {
   return (
     '<div class="empty signed-out">' +
     "<h2>Never miss the next book</h2>" +
-    "<p>Bring in your reading history, and Sequel Keeper shelves every book by series, shows what you haven't read yet, and keeps you posted when the next one is coming.</p>" +
+    "<p>Bring in your reading history, and Sequel Keeper organizes every book by world and series. It shows what you haven't read yet, and keeps you posted when the next one is coming. Never miss the next book again!</p>" +
+    '<p class="already-invited">Already invited? <button class="secondary" id="signInCta">Sign in</button></p>' +
     '<section class="alpha-request" aria-labelledby="alphaHeading">' +
     '<h3 id="alphaHeading">Join the alpha</h3>' +
-    "<p>Sequel Keeper is invite-only while it's in alpha. Ask to join, and you'll get an email with a link to create your account once you're approved.</p>" +
+    '<p id="alphaIntro">Sequel Keeper is invite-only while it\'s in alpha. Ask to join, and you\'ll get an email with a link to create your account once you\'re approved.</p>' +
     '<form id="alphaForm" name="alpha-request" method="POST" novalidate>' +
     '<input type="hidden" name="form-name" value="alpha-request">' +
     // Netlify uses this field as the notification email's subject, so the emails are easy to filter.
@@ -888,14 +1041,27 @@ function signedOutHtml() {
     "</form>" +
     '<p class="form-done hidden" id="alphaDone" role="status" tabindex="-1">Thanks! Your request is in. You\'ll get an email with a link to create your account once you\'re approved.</p>' +
     "</section>" +
-    '<p class="note">Already invited? <button class="link-button" id="signInCta">Sign in</button></p>' +
     "</div>"
   );
 }
 
 function wireSignedOut() {
   document.getElementById("signInCta").onclick = signIn;
+  const showFormButton = document.getElementById("showAlphaForm");
+  if (showFormButton) {
+    showFormButton.onclick = function () {
+      state.showAlphaForm = true;
+      render();
+      const nameField = document.getElementById("alphaName");
+      if (nameField) {
+        nameField.focus();
+      }
+    };
+  }
   const form = document.getElementById("alphaForm");
+  if (!form) {
+    return;
+  }
   form.onsubmit = async function (event) {
     event.preventDefault();
     const errorLine = document.getElementById("alphaError");
@@ -921,7 +1087,10 @@ function wireSignedOut() {
       if (!response.ok) {
         throw new Error("Request failed (" + response.status + ")");
       }
+      // Once sent, only the thank-you shows, so the same message isn't there twice.
       form.classList.add("hidden");
+      document.getElementById("alphaIntro").classList.add("hidden");
+      rememberVisitor("requested");
       const done = document.getElementById("alphaDone");
       done.classList.remove("hidden");
       done.focus();
@@ -960,10 +1129,16 @@ function localTestSignedOut() {
 /* ---------- Rendering ---------- */
 
 function render() {
+  // Keep Filter and sort open or closed as the reader left it. Its toggle event can arrive after a
+  // redraw has already replaced the panel, so read the panel itself before replacing it.
+  const currentFilterPanel = document.getElementById("filterPanel");
+  if (currentFilterPanel) {
+    state.filtersOpen = currentFilterPanel.open;
+  }
   const toolbar = document.getElementById("toolbar");
   if (!state.user) {
     toolbar.classList.add("hidden");
-    libraryElement.innerHTML = signedOutHtml();
+    libraryElement.innerHTML = signedOutView();
     wireSignedOut();
     return;
   }
@@ -971,9 +1146,19 @@ function render() {
     toolbar.classList.add("hidden");
     libraryElement.innerHTML =
       '<div class="empty"><h2>An empty reading room</h2>' +
-      "<p>Start by importing your Libby timeline. More ways to add books are coming.</p>" +
-      '<div class="button-row"><button class="primary" id="emptyImport">Import from Libby</button></div></div>';
+      "<p>Bring in your reading history from Libby, Goodreads or StoryGraph. Used Sequel Keeper before? Restore your backup file instead.</p>" +
+      '<div class="button-row"><button class="primary" id="emptyImport">Add books</button>' +
+      '<label class="secondary" style="cursor:pointer">Restore from a backup<input type="file" id="emptyRestore" accept=".json,application/json" class="visually-hidden"></label></div>' +
+      '<div class="progress" id="progressBar"><div></div></div><div class="status-line" id="statusLine" role="status"></div>' +
+      '<p class="note"><button class="link-button" id="emptySettings">Settings</button></p></div>';
     document.getElementById("emptyImport").onclick = openImportSheet;
+    document.getElementById("emptySettings").onclick = openSettingsSheet;
+    document.getElementById("emptyRestore").onchange = async function (event) {
+      const file = event.target.files[0];
+      if (file) {
+        await restoreBackup(file);
+      }
+    };
     return;
   }
   toolbar.classList.remove("hidden");
@@ -1026,12 +1211,16 @@ function render() {
     return !state.genreFilter || (seriesRecord.genres || []).includes(state.genreFilter);
   };
   visible = visible.filter(function (item) {
-    return genreMatches(item.record);
+    return genreMatches(item.record) && seriesMatchesSearch(item.record);
   });
   visible = sortSeries(visible, index);
+  const searchedNextBooks = nextBooks.filter(function (nextItem) {
+    return genreMatches(nextItem.seriesRecord) && seriesMatchesSearch(nextItem.seriesRecord);
+  });
 
   const unmatchedCount = state.books.filter(needsLookup).length;
-  let html = "";
+  // Search comes first, so it's the first thing you reach on a phone.
+  let html = searchBarHtml(state.view === "next" ? searchedNextBooks.length : visible.length);
   if (state.view === "all" && active.length) {
     html = html + statusKeyHtml(active);
   }
@@ -1046,19 +1235,17 @@ function render() {
   }).slice(0, 12);
   html = html + viewBarHtml(genreNames);
   if (state.view === "next") {
-    html = html + nextUpHtml(nextBooks.filter(function (nextItem) {
-      return genreMatches(nextItem.seriesRecord);
-    }));
+    html = html + nextUpHtml(searchedNextBooks);
   } else if (!visible.length) {
     const messages = {
-      all: state.statusFilter === "all" ? "No series yet. Once series are found they'll be shelved here." : "No series match this filter right now.",
-      archive: "Your archive is empty. Archived series stay archived, even when you import again."
+      all: state.searchQuery.trim() ? "No series match \u201c" + escapeHtml(state.searchQuery.trim()) + "\u201d. Try an author, a book title, or fewer words." : state.statusFilter === "all" ? "No series yet. Once series are found they'll be shelved here." : "No series match this filter right now.",
+      archive: state.searchQuery.trim() ? "No archived series match \u201c" + escapeHtml(state.searchQuery.trim()) + "\u201d." : "Your archive is empty. Archived series stay archived, even when you import again."
     };
     html = html + '<div class="empty"><p>' + messages[state.view] + "</p></div>";
   } else {
     const statusRank = { ready: 0, coming: 1, waiting: 2, finished: 3 };
     const buckets = { ready: [], coming: [], waiting: [], finished: [] };
-    groupIntoWorlds(visible).forEach(function (group) {
+    groupIntoWorlds(visible, index).forEach(function (group) {
       let bestStatus = "finished";
       group.items.forEach(function (item) {
         const itemStatus = seriesStatusGroup(item);
@@ -1137,6 +1324,7 @@ function render() {
     };
   }
   setUpShelfKeyboard();
+  wireSearch();
   const sizeSelect = document.getElementById("shelfSize");
   if (sizeSelect) {
     sizeSelect.onchange = function () {
@@ -1356,6 +1544,91 @@ function activeFilterCount() {
   return count;
 }
 
+/* ---------- Search ---------- */
+
+// Lowercase, accents and punctuation removed, so "Valdemar's" finds "Valdemar" and "café" finds "cafe".
+function searchText(text) {
+  return String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+// A series matches when every word of the search appears in its name, its world's name, its
+// author, or any of its book titles. "lackey arrows" finds Valdemar's Arrows trilogy.
+function seriesMatchesSearch(seriesRecord) {
+  const words = searchText(state.searchQuery).split(" ").filter(Boolean);
+  if (!words.length) {
+    return true;
+  }
+  const worldRecord = seriesRecord.universeKey ? state.series[seriesRecord.universeKey] : null;
+  const haystack = " " + searchText([
+    seriesRecord.name,
+    seriesRecord.universeName,
+    worldRecord ? worldRecord.name : "",
+    seriesRecord.author
+  ].concat((seriesRecord.books || []).map(function (seriesBook) {
+    return seriesBook.title;
+  })).join(" ")) + " ";
+  return words.every(function (word) {
+    return haystack.includes(word);
+  });
+}
+
+function searchBarHtml(matchCount) {
+  const query = state.searchQuery;
+  return (
+    '<div class="search-bar" role="search">' +
+    '<label class="visually-hidden" for="searchBox">Search your series</label>' +
+    '<input class="text-input" type="search" id="searchBox" placeholder="Search by author, book, series or world" value="' + escapeHtml(query) + '" autocomplete="off" aria-describedby="searchCount">' +
+    (query ? '<button class="link-button" id="clearSearch">Clear search</button>' : "") +
+    '<span class="search-count" id="searchCount" role="status">' +
+    (query.trim() ? matchCount + (matchCount === 1 ? " series matches" : " series match") + " \u201c" + escapeHtml(query.trim()) + "\u201d" : "") +
+    "</span></div>"
+  );
+}
+
+let searchTimer = null;
+function wireSearch() {
+  const searchBox = document.getElementById("searchBox");
+  if (!searchBox) {
+    return;
+  }
+  searchBox.oninput = function () {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(function () {
+      state.searchQuery = searchBox.value;
+      render();
+      // The page is redrawn, so put the cursor back where it was.
+      const redrawnBox = document.getElementById("searchBox");
+      if (redrawnBox) {
+        redrawnBox.focus();
+        redrawnBox.setSelectionRange(redrawnBox.value.length, redrawnBox.value.length);
+      }
+    }, 200);
+  };
+  searchBox.onkeydown = function (event) {
+    if (event.key === "Escape" && searchBox.value) {
+      event.preventDefault();
+      event.stopPropagation();
+      state.searchQuery = "";
+      render();
+      const redrawnBox = document.getElementById("searchBox");
+      if (redrawnBox) {
+        redrawnBox.focus();
+      }
+    }
+  };
+  const clearButton = document.getElementById("clearSearch");
+  if (clearButton) {
+    clearButton.onclick = function () {
+      state.searchQuery = "";
+      render();
+      const redrawnBox = document.getElementById("searchBox");
+      if (redrawnBox) {
+        redrawnBox.focus();
+      }
+    };
+  }
+}
+
 function viewBarHtml(genreNames) {
   const layoutButton = function (value, label) {
     const selected = state.layout === value;
@@ -1458,7 +1731,7 @@ function listGroupHtml(group, index) {
     '<li class="list-world"><button class="list-world-name" data-open-series="' + escapeHtml(group.worldKey) + '">' +
     plateCoverHtml(worldCoverRecords(group), index, "list-cover") +
     '<span class="list-text">' + escapeHtml(group.worldName || (worldRecord ? worldRecord.name : "")) +
-    '<span class="list-world-note">A world of ' + group.items.length + " series</span></span></button>" +
+    '<span class="list-world-note">A world of ' + worldSeriesCount(group) + " series</span></span></button>" +
     '<ul class="series-list-view">' + rows + "</ul></li>"
   );
 }
@@ -1763,7 +2036,7 @@ function worldCubbyHtml(group, index) {
     '<button class="name-plate" data-open-series="' + escapeHtml(group.worldKey) + '">' +
     plateCoverHtml(worldCoverRecords(group), index) +
     '<span class="plate-text">' +
-    '<span class="plate-eyebrow">A world of ' + group.items.length + " series</span>" +
+    '<span class="plate-eyebrow">A world of ' + worldSeriesCount(group) + " series</span>" +
     '<span class="plate-name">' + escapeHtml(group.worldName || (worldRecord ? worldRecord.name : "")) + "</span>" +
     '<span class="plate-author">' + escapeHtml(seriesNames.join(" \u00b7 ")) + "</span>" +
     '<span class="plate-status ' + (hasNew ? "new" : "done") + '">' + plateStatus + "</span></span></button>" +
@@ -2240,7 +2513,7 @@ async function openWorldSheet(worldKey) {
   }
   if (!worldRecord.structure || !worldRecord.language) {
     openSheet(
-      "<h3>" + escapeHtml(worldRecord.name) + "</h3>" +
+      "<h3>" + escapeHtml(worldDisplayName(worldRecord.name)) + "</h3>" +
       '<p class="note" role="status">Sorting ' + worldRecord.books.length + " books into their series. This takes a few seconds the first time.</p>"
     );
     try {
@@ -2373,7 +2646,7 @@ async function openWorldSheet(worldKey) {
   openSheet(
     '<div class="series-hero tone-' + look.tone + '">' +
     '<span class="book-eyebrow">A world of ' + (seriesCount ? seriesCount + " series · " : "") + worldRecord.books.length + " books</span>" +
-    '<h3 class="book-title">' + escapeHtml(worldRecord.name) + "</h3>" +
+    '<h3 class="book-title">' + escapeHtml(worldDisplayName(worldRecord.name)) + "</h3>" +
     '<div class="book-author">' + escapeHtml(worldRecord.author || "") + "</div>" +
     '<div class="series-progress"><div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + readPercent + '" aria-label="Read ' + totalRead + " of " + worldRecord.books.length + '"><div style="width:' + readPercent + '%"></div></div>' +
     '<span class="progress-label">' + totalRead + " of " + worldRecord.books.length + " read</span></div>" +
@@ -2674,7 +2947,7 @@ function openImportSheet() {
     '<strong>Or drag any of those files here</strong><br><span style="font-size:12px">Libby: the Data (JSON) export. Goodreads or StoryGraph: their CSV export.</span></label>' +
     '<div class="progress" id="progressBar"><div></div></div>' +
     '<div class="status-line" id="statusLine"></div>' +
-    '<p class="note">Back up your Sequel Keeper selections and books in <button class="link-button" id="openSettingsFromImport">Settings</button>.</p>' +
+    '<p class="note">Back up your Sequel Keeper library in <button class="link-button" id="openSettingsFromImport">Settings</button>.</p>' +
     '<div class="button-row" style="justify-content:flex-start"><button class="secondary" id="sheetClose">Done</button></div>'
   );
   document.getElementById("sheetClose").onclick = closeSheet;
@@ -2793,6 +3066,11 @@ function openSettingsSheet() {
     '<div class="status-line" id="refreshStatus" role="status" aria-live="polite">' + escapeHtml(refreshRun.message || "") + "</div>" +
     "</section>" +
 
+    '<section class="settings-section"><h4>Your account</h4>' +
+    '<p class="note" style="margin-top:0">Signed in as ' + escapeHtml(state.user && state.user.email ? state.user.email : "") + ".</p>" +
+    '<div class="button-row" style="justify-content:flex-start;margin-top:8px"><button class="secondary" id="settingsSignOut">Sign out</button></div>' +
+    "</section>" +
+
     '<section class="settings-section"><h4>Your data</h4>' +
     '<p class="note" style="margin-top:0">Download a backup of your books, series and choices, then restore it here or on another copy of the app. Restoring adds to what\'s there and never overwrites choices you\'ve made.</p>' +
     '<div class="button-row" style="justify-content:flex-start;margin-top:8px"><button class="secondary" id="downloadBackup">Download a backup</button>' +
@@ -2806,6 +3084,10 @@ function openSettingsSheet() {
   );
   document.getElementById("sheetClose").onclick = closeSheet;
   document.getElementById("settingsImport").onclick = openImportSheet;
+  document.getElementById("settingsSignOut").onclick = function () {
+    closeSheet();
+    document.getElementById("accountButton").click();
+  };
   document.getElementById("refreshSeries").onclick = function () {
     if (refreshRun.running) {
       refreshRun.stopRequested = true;
@@ -2926,9 +3208,30 @@ async function restoreBackup(file) {
     return;
   }
   try {
-    setProgress(0.3, "Restoring...");
-    const result = await api("restore-data", { method: "POST", body: backup });
-    setProgress(1, "Restored " + result.booksAdded + " new books and " + result.seriesAdded + " series (" + result.totalBooks + " books total).");
+    setProgress(0.1, "Restoring your books...");
+    // Big backups are saved over several calls; each one says how many series are left.
+    let booksAdded = 0;
+    let seriesAdded = 0;
+    let result = { partial: true };
+    const totalSeries = Object.keys(backup.series || {}).length || 1;
+    // The first call sends the whole backup. Later calls send only the series still to save
+    // (books and choices are already in), so each upload gets smaller and faster.
+    let nextUpload = backup;
+    for (let callCount = 0; result.partial && callCount < 60; callCount = callCount + 1) {
+      result = await api("restore-data", { method: "POST", body: nextUpload });
+      booksAdded = booksAdded + result.booksAdded;
+      seriesAdded = seriesAdded + result.seriesAdded;
+      if (result.partial) {
+        const remainingSeries = Object.assign({}, nextUpload.series);
+        (result.doneKeys || []).forEach(function (seriesKey) {
+          delete remainingSeries[seriesKey];
+        });
+        nextUpload = { format: backup.format, version: backup.version, books: [], series: remainingSeries };
+        setProgress(Math.max(0.1, 1 - result.seriesRemaining / totalSeries), "Restoring your series... " + result.seriesRemaining + " to go");
+      }
+    }
+    setProgress(1, "Restored " + booksAdded + " new books and " + seriesAdded + " series (" + result.totalBooks + " books total).");
+    showToast("Backup restored");
     await loadLibrary();
   } catch (error) {
     setProgress(0, error.message);
@@ -3085,6 +3388,9 @@ document.getElementById("accountButton").onclick = function () {
 
 identity.on("init", function (user) {
   state.user = user;
+  if (user) {
+    rememberVisitor("account");
+  }
   updateAccountRow();
   render();
   if (user) {
@@ -3093,9 +3399,17 @@ identity.on("init", function (user) {
 });
 identity.on("login", function (user) {
   state.user = user;
+  rememberVisitor("account");
+  state.showAlphaForm = false;
   identity.close();
   updateAccountRow();
   openLibrary();
+});
+identity.on("error", function (error) {
+  const message = String((error && error.message) || error || "");
+  if (/not confirmed|invalid|no user|not found|signups not allowed/i.test(message)) {
+    showToast("Can't sign in yet? Open the invite email and set your password first. If you haven't been invited, ask to join the alpha.");
+  }
 });
 identity.on("logout", function () {
   state.user = null;
@@ -3132,6 +3446,7 @@ async function start() {
     }
     if (session.localTest) {
       state.user = { email: session.email + " (local test)", localTest: true, jwt: async function () { return ""; } };
+      rememberVisitor("account");
       updateAccountRow();
       render();
       openLibrary();

@@ -50,7 +50,8 @@ async function rememberInSharedIndex(book, link) {
 // When a series is fetched, every book in it goes into the shared index too, so a reader's other
 // books in that series match by title without another lookup.
 export async function indexSeriesBooks(seriesRecord) {
-  for (const seriesBook of seriesRecord.books) {
+  // The index entries are independent, so they're saved at the same time rather than one by one.
+  await Promise.all(seriesRecord.books.map(function (seriesBook) {
     const link = {
       seriesKey: seriesRecord.seriesKey,
       position: seriesBook.position,
@@ -60,8 +61,8 @@ export async function indexSeriesBooks(seriesRecord) {
       checkedAt: seriesRecord.lastCheckedAt,
       source: "series-index"
     };
-    await saveIndexedBook("key/" + bookKey(seriesBook.title, seriesRecord.author), link);
-  }
+    return saveIndexedBook("key/" + bookKey(seriesBook.title, seriesRecord.author), link);
+  }));
 }
 
 function isFresh(seriesRecord) {
@@ -99,6 +100,8 @@ async function freshSeries(seriesId) {
 // A book in several numbered series (Valdemar: the whole world, plus "The Last Herald-Mage"
 // trilogy) is shelved in the smallest one, and that series remembers the larger world it belongs
 // to, so the shelves can group the trilogies together under "Valdemar".
+const LATIN_NAME = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u;
+
 async function linkThroughMemberships(membership, hardcoverBookId) {
   const memberships = membership.memberships && membership.memberships.length ? membership.memberships : [membership];
   const candidates = [];
@@ -110,6 +113,14 @@ async function linkThroughMemberships(membership, hardcoverBookId) {
   }
   if (!candidates.length) {
     return { standalone: true, hardcoverBookId: hardcoverBookId, checkedAt: new Date().toISOString() };
+  }
+  // A series listed under a translation's name in another script (死亡之門 for The Death Gate
+  // Cycle) is a copy of the English one; never shelve a book there when a Latin-named series exists.
+  const latinCandidates = candidates.filter(function (candidate) {
+    return LATIN_NAME.test(candidate.record.name || "");
+  });
+  if (latinCandidates.length && latinCandidates.length < candidates.length) {
+    candidates.splice(0, candidates.length, ...latinCandidates);
   }
   candidates.sort(function (firstCandidate, secondCandidate) {
     return firstCandidate.record.books.length - secondCandidate.record.books.length;

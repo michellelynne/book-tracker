@@ -1,0 +1,32 @@
+#!/bin/bash
+# Runs every test before any branch is pushed. If a test fails, the push stops.
+# To push anyway (for example a work-in-progress branch): git push --no-verify
+# Turned on by `npm install` (the "prepare" script), or once by hand: git config core.hooksPath .githooks
+
+project_folder="$(git rev-parse --show-toplevel)"
+
+# Nothing to test when the push only deletes a branch.
+has_commits_to_push="no"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$local_sha" != "0000000000000000000000000000000000000000" ]; then
+    has_commits_to_push="yes"
+  fi
+done
+if [ "$has_commits_to_push" = "no" ]; then
+  exit 0
+fi
+
+cd "$project_folder" || exit 1
+
+# No test is removed without Michelle agreeing first. Stop the push if this branch has fewer tests than main.
+if ! node scripts/check-test-count.mjs; then
+  exit 1
+fi
+
+echo "Running all tests before pushing (unit, security, accessibility and browser). To skip: git push --no-verify"
+if ! npm run --silent test:all; then
+  echo ""
+  echo "Push stopped because a test failed. Fix it, or push anyway with: git push --no-verify"
+  echo "The browser test report is in test-reports/browser/index.html"
+  exit 1
+fi

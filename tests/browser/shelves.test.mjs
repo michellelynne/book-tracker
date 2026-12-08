@@ -61,6 +61,7 @@ test("sorting by name skips The, A and An; author sorts by last or first name", 
   await withPage(suite, context, PHONE, async function (page) {
     await openApp(page, suite);
     await page.click("#filterPanel summary");
+    await page.waitForSelector("#sortOrder", { state: "visible" });
     await page.selectOption("#sortOrder", "series");
     assert.deepEqual(await namesIn(page, "bookcase-ready"), ["Kingdom of Wells", "The Lantern Saga", "The Zephyr Files"]);
     await page.selectOption("#sortOrder", "author");
@@ -81,5 +82,108 @@ test("the list view shows a cover for every series and world", async function (c
     assert.equal(coverCount, rowCount, "every row has a cover or a colored placeholder");
     const lanternCover = await page.$('.list-open[data-open-series="hardcover-101"] img.list-cover');
     assert.ok(lanternCover, "The Lantern Saga shows its first book's cover");
+  });
+});
+
+// Every series name on the page (name plates, including worlds), in order.
+function shownSeries(page) {
+  return page.$$eval(".cubby .plate-name", (plates) => plates.map((plate) => plate.textContent.trim()));
+}
+
+async function search(page, text) {
+  await page.fill("#searchBox", text);
+  await page.waitForFunction((expected) => {
+    const box = document.getElementById("searchBox");
+    return box && box.value === expected && box === document.activeElement && (!expected || document.getElementById("searchCount").textContent.includes(expected.trim()));
+  }, text);
+}
+
+test("search finds series by author, book title, series name and world name", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await search(page, "zoe abbott");
+    assert.deepEqual(await shownSeries(page), ["The Zephyr Files"], "author");
+    await search(page, "drowned bell");
+    assert.deepEqual(await shownSeries(page), ["The Lantern Saga"], "a book title");
+    await search(page, "quiet harbor");
+    assert.deepEqual(await shownSeries(page), ["A Quiet Harbor"], "a series name");
+    await search(page, "kingdom of wells");
+    assert.deepEqual(await shownSeries(page), ["Kingdom of Wells"], "a world name shows the whole world");
+    assert.match(await page.textContent("#searchCount"), /2 series match/);
+  });
+});
+
+test("search ignores case and punctuation, and needs every word", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await search(page, "FINCH, lantern!");
+    assert.deepEqual(await shownSeries(page), ["The Lantern Saga"]);
+    await search(page, "finch zephyr");
+    assert.deepEqual(await shownSeries(page), []);
+    assert.match(await page.textContent("#library"), /No series match/);
+  });
+});
+
+test("clearing the search shows everything again, and keeps typing in the box", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    const allSeries = await shownSeries(page);
+    await page.click("#searchBox");
+    await page.keyboard.type("tide", { delay: 30 });
+    await page.waitForFunction(() => /series match/.test(document.getElementById("searchCount").textContent));
+    assert.equal(await page.inputValue("#searchBox"), "tide", "nothing typed was lost while the shelves redrew");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.getElementById("searchBox").value === "");
+    assert.deepEqual(await shownSeries(page), allSeries);
+  });
+});
+
+test("search works in the list view and in Next up", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    await page.click('[data-layout="list"]');
+    await page.waitForSelector(".list-row");
+    await search(page, "zephyr");
+    const listNames = await page.$$eval(".list-name", (names) => names.map((name) => name.textContent.trim()));
+    assert.deepEqual(listNames, ["The Zephyr Files"]);
+    await page.click('[data-view="next"]');
+    await page.waitForSelector("#searchBox");
+    assert.equal(await page.inputValue("#searchBox"), "zephyr", "the search stays when you switch tabs");
+    assert.doesNotMatch(await page.textContent("#library"), /Lantern/);
+  });
+});
+
+test("books linked to a world itself join the world's bookcase instead of a second one", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.linkBookToWorldItself();
+    await openApp(page, suite);
+    const plates = await page.$$eval(".cubby .plate-name", (names) => names.map((name) => name.textContent.trim()));
+    assert.equal(plates.filter((name) => name.startsWith("Kingdom of Wells")).length, 1, "one bookcase for the world");
+    const worldCubby = page.locator(".world-cubby").filter({ has: page.locator('.name-plate[data-open-series="hardcover-200"]') });
+    const titles = await worldCubby.locator(".spine .visually-hidden").allTextContents();
+    assert.equal(titles.filter((title) => title.startsWith("A Tale Apart")).length, 1, "the leftover book is in the world's bookcase once");
+    assert.equal(titles.filter((title) => title.startsWith("The Gate at Dawn")).length, 1, "books already in a series aren't repeated");
+    assert.match(await worldCubby.locator(".plate-author").textContent(), /Other books in this world/);
+    assert.match(await worldCubby.locator(".plate-eyebrow").textContent(), /A world of 2 series/, "the leftover books aren't counted as a series");
+  });
+});
+
+test("a world's name leaves off Hardcover's ordering note", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.renameWorld("Kingdom of Wells (Timeline Order)");
+    await openApp(page, suite);
+    const worldPlate = await page.textContent('.world-cubby .name-plate[data-open-series="hardcover-200"] .plate-name');
+    assert.equal(worldPlate.trim(), "Kingdom of Wells");
+  });
+});
+
+test("a copy of a series under a translated name is merged into the English series", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.addForeignDuplicateSeries();
+    await openApp(page, suite);
+    const plates = await page.$$eval(".cubby .plate-name", (names) => names.map((name) => name.textContent.trim()));
+    assert.ok(!plates.includes("灯塔传奇"), "the translated copy doesn't get its own bookcase");
+    const tideSpine = '.spine[data-open-series="hardcover-101"][data-position="2"]';
+    assert.ok(await page.$eval(tideSpine, (spine) => spine.classList.contains("read")), "your book shows as read in the English series");
   });
 });

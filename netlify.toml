@@ -1,6 +1,10 @@
 [build]
   publish = "public"
   functions = "netlify/functions"
+  # Skip the deploy when a push changes nothing the live site uses (tests, docs, local notes).
+  # Netlify cancels the build when this command exits 0, which git diff --quiet does when
+  # none of these paths changed since the last deploy.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- public/ netlify/ netlify.toml package.json package-lock.json"
 
 [functions]
   node_bundler = "esbuild"
