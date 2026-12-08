@@ -297,7 +297,9 @@ async function readerCounts(bookIds) {
 const OPEN_LIBRARY = "https://openlibrary.org";
 
 // Looks up the English edition of a book on Open Library, for books Hardcover only has in
-// another language. Returns { title, isbn } or null. Never throws.
+// another language. Returns { title, isbn } for an English edition, { otherLanguagesOnly: true }
+// when Open Library knows the book but not in English, or null when it doesn't know the book
+// (often a new or announced one). Never throws.
 export async function openLibraryEnglishEdition(title, author) {
   try {
     const searchUrl = OPEN_LIBRARY + "/search.json?" + new URLSearchParams({ title: title, author: author || "", fields: "key,language", limit: "3" });
@@ -306,11 +308,14 @@ export async function openLibraryEnglishEdition(title, author) {
       return null;
     }
     const search = await searchResponse.json();
-    const work = (search.docs || []).find(function (doc) {
-      return Array.isArray(doc.language) && doc.language.includes("eng") && doc.key;
+    const knownWorks = (search.docs || []).filter(function (doc) {
+      return Array.isArray(doc.language) && doc.language.length && doc.key;
+    });
+    const work = knownWorks.find(function (doc) {
+      return doc.language.includes("eng");
     });
     if (!work) {
-      return null;
+      return knownWorks.length ? { otherLanguagesOnly: true } : null;
     }
     const editionsResponse = await fetch(OPEN_LIBRARY + work.key + "/editions.json?limit=50", { headers: { "User-Agent": process.env.APP_CONTACT || "book-tracker" } });
     if (!editionsResponse.ok) {
@@ -323,7 +328,7 @@ export async function openLibraryEnglishEdition(title, author) {
       }) && edition.title;
     });
     if (!english) {
-      return null;
+      return { otherLanguagesOnly: true };
     }
     return { title: String(english.title).trim(), isbn: (english.isbn_13 || [])[0] || null };
   } catch (error) {
@@ -413,10 +418,14 @@ export async function fetchSeries(seriesId) {
     const original = allCandidates[0];
     openLibraryLookups = openLibraryLookups + 1;
     const openLibrary = openLibraryLookups <= MOST_OPEN_LIBRARY_LOOKUPS ? await openLibraryEnglishEdition(original.title, author) : null;
-    if (openLibrary) {
+    if (openLibrary && openLibrary.title) {
       booksByPosition[position] = bookRecord(original, position, { title: openLibrary.title, isbn: openLibrary.isbn || null, titleSource: "openlibrary" });
-    } else {
+    } else if ((openLibrary && openLibrary.otherLanguagesOnly) || !LATIN_TITLE.test(original.title || "")) {
       booksByPosition[position] = bookRecord(original, position, { notEnglish: true });
+    } else {
+      // Nobody knows the book in any language yet: usually a new or announced English book
+      // ("Untitled book about Kel and her Squire"), so it stays.
+      booksByPosition[position] = bookRecord(original, position);
     }
   }
   const books = Object.values(booksByPosition).sort(function (firstBook, secondBook) {

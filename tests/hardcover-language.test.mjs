@@ -33,6 +33,9 @@ function stubLookups() {
     };
     if (address.includes("openlibrary.org/search.json")) {
       const title = new URL(address).searchParams.get("title");
+      if (title === "Untitled Zamonien Book") {
+        return json({ docs: [] });
+      }
       return json({ docs: title === "Die Stadt der Träumenden Bücher" ? [{ key: "/works/OL1W", language: ["ger", "eng"] }] : [{ key: "/works/OL2W", language: ["spa"] }] });
     }
     if (address.includes("openlibrary.org/works/OL1W/editions.json")) {
@@ -46,7 +49,8 @@ function stubLookups() {
       return json({ data: { series_by_pk: { id: 77, name: "Zamonien", is_completed: false, author: { name: "Walter Moers" }, book_series: [
         { position: 1, book: { id: 10, title: "Der Schrecksenmeister", release_date: "2007-01-01", compilation: false, description: "", cached_tags: {} } },
         { position: 2, book: { id: 20, title: "Die Stadt der Träumenden Bücher", release_date: "2004-01-01", compilation: false, description: "", cached_tags: {} } },
-        { position: 3, book: { id: 30, title: "Kalpa Imperial. Libro II", release_date: "1984-01-01", compilation: false, description: "", cached_tags: {} } }
+        { position: 3, book: { id: 30, title: "Kalpa Imperial. Libro II", release_date: "1984-01-01", compilation: false, description: "", cached_tags: {} } },
+        { position: 4, book: { id: 40, title: "Untitled Zamonien Book", release_date: null, compilation: false, description: "", cached_tags: {} } }
       ] } } });
     }
     if (query.includes("BooksInLanguage")) {
@@ -77,6 +81,8 @@ test("a series keeps only English titles: Hardcover's English edition, then Open
     assert.equal(byPosition[2].isbn, "9781590202005");
     assert.equal(byPosition[3].notEnglish, true, "no English anywhere: marked, so only your own import can show it");
     assert.equal(byPosition[1].notEnglish, undefined);
+    assert.equal(byPosition[4].title, "Untitled Zamonien Book", "a book nobody knows yet (often announced) stays");
+    assert.equal(byPosition[4].notEnglish, undefined);
   } finally {
     globalThis.fetch = realFetch;
   }
