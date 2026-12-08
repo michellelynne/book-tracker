@@ -294,6 +294,17 @@ async function readerCounts(bookIds) {
 
 // ---------- Open Library: English titles Hardcover doesn't have ----------
 
+// Words and letters that mark a title as probably not English ("Der Schrecksenmeister",
+// "Keskiyön kirjasto", "Les Cités des Anciens"). Only used to decide when to double-check a
+// title with Open Library, so a false alarm costs one lookup, not a wrong title.
+const FOREIGN_WORDS = /(?:^|[\s:,.(])(der|das|und|ein|eine|les|des|une|du|aux|el|los|las|una|del|il|gli|della|het|een|och|och|tome|band|livre|libro|teil|partie|intégrale|volumen)(?=$|[\s:,.)])/i;
+const FOREIGN_LETTERS = /[äöüßàâçèêëîïôûùœæñãõåøæ¿¡]/i;
+
+export function looksNonEnglish(title) {
+  const text = String(title || "");
+  return FOREIGN_WORDS.test(text) || FOREIGN_LETTERS.test(text);
+}
+
 const OPEN_LIBRARY = "https://openlibrary.org";
 
 // Looks up the English edition of a book on Open Library, for books Hardcover only has in
@@ -410,7 +421,18 @@ export async function fetchSeries(seriesId) {
     });
     if (english.length) {
       const book = english[0];
-      booksByPosition[position] = bookRecord(book, position, { title: (inLanguage.titles && inLanguage.titles[book.id]) || book.title });
+      const englishTitle = (inLanguage.titles && inLanguage.titles[book.id]) || book.title;
+      // Some "English" editions on Hardcover still carry the original title. When a title looks
+      // foreign, Open Library gets a say.
+      if (looksNonEnglish(englishTitle) && openLibraryLookups < MOST_OPEN_LIBRARY_LOOKUPS) {
+        openLibraryLookups = openLibraryLookups + 1;
+        const checked = await openLibraryEnglishEdition(englishTitle, author);
+        if (checked && checked.title && checked.title !== englishTitle) {
+          booksByPosition[position] = bookRecord(book, position, { title: checked.title, isbn: (inLanguage.isbns && inLanguage.isbns[book.id]) || checked.isbn || null, titleSource: "openlibrary" });
+          continue;
+        }
+      }
+      booksByPosition[position] = bookRecord(book, position, { title: englishTitle });
       continue;
     }
     // No English edition on Hardcover: try Open Library. If it has none either, the book is kept
