@@ -512,15 +512,43 @@ function mergeForeignDuplicateSeries(seriesRecords, books) {
       });
       return foreignPositions.size > 0 && shared / foreignPositions.size >= 0.8;
     });
-    if (!match) {
-      return;
-    }
+    // With no English series to move to, your books in it are shown as standalones.
     books.forEach(function (book) {
       if (book.link && book.link.seriesKey === foreignRecord.seriesKey) {
-        book.link = Object.assign({}, book.link, { seriesKey: match.seriesKey, universeKey: match.universeKey || null });
+        book.link = match
+          ? Object.assign({}, book.link, { seriesKey: match.seriesKey, universeKey: match.universeKey || null })
+          : { standalone: true, hardcoverBookId: book.link.hardcoverBookId || null, version: book.link.version };
       }
     });
     delete seriesRecords[foreignRecord.seriesKey];
+  });
+  return seriesRecords;
+}
+
+// Books Hardcover and Open Library only have in another language are marked notEnglish. If you
+// imported the book, it shows with your import's title; otherwise it's left off the shelf.
+function keepEnglishBooks(seriesRecords, books) {
+  const ownByPosition = {};
+  books.forEach(function (book) {
+    if (book.link && book.link.seriesKey) {
+      ownByPosition[book.link.seriesKey + "#" + book.link.position] = book;
+    }
+  });
+  Object.values(seriesRecords).forEach(function (seriesRecord) {
+    if (!Array.isArray(seriesRecord.books)) {
+      return;
+    }
+    seriesRecord.books = seriesRecord.books.filter(function (seriesBook) {
+      if (!seriesBook.notEnglish) {
+        return true;
+      }
+      const ownBook = ownByPosition[seriesRecord.seriesKey + "#" + seriesBook.position];
+      if (!ownBook) {
+        return false;
+      }
+      seriesBook.title = ownBook.title;
+      return true;
+    });
   });
   return seriesRecords;
 }
@@ -530,7 +558,7 @@ async function loadLibrary() {
   state.books = payload.books || [];
   state.libraries = payload.libraries || [];
   state.seriesStates = payload.seriesStates || {};
-  state.series = mergeForeignDuplicateSeries(fillMissingAuthors(hideOtherLanguageBooks(payload.series || {}), state.books), state.books);
+  state.series = keepEnglishBooks(mergeForeignDuplicateSeries(fillMissingAuthors(hideOtherLanguageBooks(payload.series || {}), state.books), state.books), state.books);
   state.manualMarks = payload.manualMarks || {};
   state.formatMarks = payload.formatMarks || {};
   state.seriesFinished = payload.seriesFinished || {};

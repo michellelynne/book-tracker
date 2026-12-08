@@ -182,6 +182,7 @@ const BOOKS_IN_LANGUAGE = `
   query BooksInLanguage($bookIds: [Int!], $languageCode: String!) {
     editions(where: { book_id: { _in: $bookIds }, language: { code2: { _eq: $languageCode } } }) {
       book_id
+      title
       asin
       isbn_13
     }
@@ -248,8 +249,15 @@ export async function booksInPreferredLanguage(bookIds) {
     const englishBookIds = new Set();
     const asins = {};
     const isbns = {};
+    const titles = {};
     (result.editions || []).forEach(function (edition) {
       englishBookIds.add(edition.book_id);
+      // The English edition's title. A book's own title on Hardcover is often the original
+      // language's ("Der Schrecksenmeister"), even when it has English editions.
+      const editionTitle = String(edition.title || "").trim();
+      if (editionTitle && !titles[edition.book_id]) {
+        titles[edition.book_id] = editionTitle;
+      }
       // Kindle editions have ASINs starting with B0; prefer those for "buy on Kindle" links.
       const asin = String(edition.asin || "").trim().toUpperCase();
       if (/^B0[A-Z0-9]{8}$/.test(asin) && !asins[edition.book_id]) {
@@ -263,6 +271,7 @@ export async function booksInPreferredLanguage(bookIds) {
     });
     englishBookIds.asins = asins;
     englishBookIds.isbns = isbns;
+    englishBookIds.titles = titles;
     return englishBookIds;
   } catch (error) {
     console.warn("Language check failed, falling back to the title's alphabet: " + error.message);
@@ -280,6 +289,46 @@ async function readerCounts(bookIds) {
     return counts;
   } catch (error) {
     return {};
+  }
+}
+
+// ---------- Open Library: English titles Hardcover doesn't have ----------
+
+const OPEN_LIBRARY = "https://openlibrary.org";
+
+// Looks up the English edition of a book on Open Library, for books Hardcover only has in
+// another language. Returns { title, isbn } or null. Never throws.
+export async function openLibraryEnglishEdition(title, author) {
+  try {
+    const searchUrl = OPEN_LIBRARY + "/search.json?" + new URLSearchParams({ title: title, author: author || "", fields: "key,language", limit: "3" });
+    const searchResponse = await fetch(searchUrl, { headers: { "User-Agent": process.env.APP_CONTACT || "book-tracker" } });
+    if (!searchResponse.ok) {
+      return null;
+    }
+    const search = await searchResponse.json();
+    const work = (search.docs || []).find(function (doc) {
+      return Array.isArray(doc.language) && doc.language.includes("eng") && doc.key;
+    });
+    if (!work) {
+      return null;
+    }
+    const editionsResponse = await fetch(OPEN_LIBRARY + work.key + "/editions.json?limit=50", { headers: { "User-Agent": process.env.APP_CONTACT || "book-tracker" } });
+    if (!editionsResponse.ok) {
+      return null;
+    }
+    const editions = await editionsResponse.json();
+    const english = (editions.entries || []).find(function (edition) {
+      return (edition.languages || []).some(function (language) {
+        return language.key === "/languages/eng";
+      }) && edition.title;
+    });
+    if (!english) {
+      return null;
+    }
+    return { title: String(english.title).trim(), isbn: (english.isbn_13 || [])[0] || null };
+  } catch (error) {
+    console.warn("Open Library lookup failed for " + title + ": " + error.message);
+    return null;
   }
 }
 
@@ -313,27 +362,18 @@ export async function fetchSeries(seriesId) {
     }
   });
   const inLanguage = allBookIds.length ? await booksInPreferredLanguage(allBookIds) : null;
-  const languageKnown = Boolean(inLanguage && inLanguage.size);
   const counts = hasDuplicates ? await readerCounts(allBookIds) : {};
   const withAudiobook = allBookIds.length ? await booksWithAudiobook(allBookIds) : null;
   const covers = allBookIds.length ? await bookCovers(allBookIds) : {};
 
   const booksByPosition = {};
-  Object.keys(candidatesByPosition).forEach(function (position) {
-    const candidates = candidatesByPosition[position].filter(function (book) {
-      if (languageKnown) {
-        return inLanguage.has(book.id);
-      }
-      return LATIN_TITLE.test(book.title || "");
-    });
-    if (!candidates.length) {
-      return;
-    }
-    candidates.sort(function (firstBook, secondBook) {
-      return (counts[secondBook.id] || 0) - (counts[firstBook.id] || 0);
-    });
-    const book = candidates[0];
-    booksByPosition[position] = {
+  const author = series.author ? series.author.name : "";
+  // Open Library is only asked about a few books per series, so a long untranslated series
+  // doesn't slow a refresh down.
+  const MOST_OPEN_LIBRARY_LOOKUPS = 12;
+  let openLibraryLookups = 0;
+  const bookRecord = function (book, position, overrides) {
+    return Object.assign({
       position: Number(position),
       title: book.title,
       releaseDate: book.release_date || null,
@@ -344,8 +384,41 @@ export async function fetchSeries(seriesId) {
       isbn: inLanguage && inLanguage.isbns ? inLanguage.isbns[book.id] || null : null,
       genres: topTags(book.cached_tags, "Genre", 4),
       description: (book.description || "").slice(0, 1500)
-    };
-  });
+    }, overrides || {});
+  };
+  for (const position of Object.keys(candidatesByPosition)) {
+    const allCandidates = candidatesByPosition[position].slice().sort(function (firstBook, secondBook) {
+      return (counts[secondBook.id] || 0) - (counts[firstBook.id] || 0);
+    });
+    // Hardcover couldn't answer the language question: keep titles in the Latin alphabet.
+    if (!inLanguage) {
+      const latin = allCandidates.filter(function (book) {
+        return LATIN_TITLE.test(book.title || "");
+      });
+      if (latin.length) {
+        booksByPosition[position] = bookRecord(latin[0], position);
+      }
+      continue;
+    }
+    const english = allCandidates.filter(function (book) {
+      return inLanguage.has(book.id);
+    });
+    if (english.length) {
+      const book = english[0];
+      booksByPosition[position] = bookRecord(book, position, { title: (inLanguage.titles && inLanguage.titles[book.id]) || book.title });
+      continue;
+    }
+    // No English edition on Hardcover: try Open Library. If it has none either, the book is kept
+    // but marked, and the app shows it only if your own import has it (using your import's title).
+    const original = allCandidates[0];
+    openLibraryLookups = openLibraryLookups + 1;
+    const openLibrary = openLibraryLookups <= MOST_OPEN_LIBRARY_LOOKUPS ? await openLibraryEnglishEdition(original.title, author) : null;
+    if (openLibrary) {
+      booksByPosition[position] = bookRecord(original, position, { title: openLibrary.title, isbn: openLibrary.isbn || null, titleSource: "openlibrary" });
+    } else {
+      booksByPosition[position] = bookRecord(original, position, { notEnglish: true });
+    }
+  }
   const books = Object.values(booksByPosition).sort(function (firstBook, secondBook) {
     return firstBook.position - secondBook.position;
   });
@@ -354,7 +427,7 @@ export async function fetchSeries(seriesId) {
     source: "hardcover",
     sourceId: series.id,
     name: series.name,
-    author: series.author ? series.author.name : "",
+    author: author,
     status: series.is_completed ? "complete" : "ongoing",
     books: books,
     genres: seriesGenres(books),

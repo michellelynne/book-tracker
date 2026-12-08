@@ -202,6 +202,18 @@ export async function startTestServer() {
       };
       library.books.find((book) => book.key === "tide-ember-finch").link = { seriesKey: "hardcover-109", position: 2, version: 2 };
     },
+    // Books only available in another language: one you own (shown with your import's title) and
+    // one you don't (left off the shelf). Plus a series only named in another alphabet.
+    addUntranslatedBooks: function () {
+      const zephyr = library.series["hardcover-103"];
+      zephyr.books = zephyr.books.concat([
+        { position: 4, title: "Zéphyr en Mer Profonde", releaseDate: "2021-01-01", notEnglish: true },
+        { position: 5, title: "Zéphyr et le Phare", releaseDate: "2022-01-01", notEnglish: true }
+      ]);
+      library.books.push({ key: "zephyr-deep-abbott", title: "Zephyr in the Deep", author: "Zoe Abbott", isbns: [], formats: ["ebook"], lastDate: "2022-06-01", link: { seriesKey: "hardcover-103", position: 4, version: 2 } });
+      library.series["hardcover-110"] = { seriesKey: "hardcover-110", name: "Вигнанець", author: "Someone Else", status: "ongoing", lastCheckedAt: "2026-12-01T00:00:00.000Z", books: [{ position: 1, title: "Alchemised" }] };
+      library.books.push({ key: "alchemised-senlinyu", title: "Alchemised", author: "SenLinYu", isbns: [], formats: ["ebook"], lastDate: "2025-10-01", link: { seriesKey: "hardcover-110", position: 1, version: 2 } });
+    },
     renameWorld: function (newName) {
       library.series["hardcover-200"].name = newName;
       ["hardcover-201", "hardcover-202"].forEach(function (seriesKey) {
