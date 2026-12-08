@@ -7,6 +7,7 @@ import { connectStorage, getSeries, saveSeries } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser, readJsonBody } from "../lib/http.mjs";
 import { indexSeriesBooks } from "../lib/series-lookup.mjs";
 import { loadLibrary, saveLibrary, changeSeriesStates, isBackup, mergeBackupIntoLibrary } from "../lib/reader-library.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
 // Netlify stops a function after about 10 seconds, and a big backup has hundreds of series to
 // save. Each call saves what fits in this budget and says how many are left; the app calls again.
@@ -14,7 +15,7 @@ const SERIES_TIME_BUDGET_MILLISECONDS = 7000;
 // How many series are saved at the same time.
 const SERIES_SAVED_AT_ONCE = 8;
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("restore-data", async function (event, context) {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Use POST" });
   }
@@ -90,4 +91,4 @@ export const handler = async function (event, context) {
     partial: seriesRemaining > 0,
     totalBooks: library.books.length
   });
-};
+});

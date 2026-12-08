@@ -8,13 +8,14 @@ import { connectStorage, getSeries, saveSeries, appendChanges } from "../lib/sto
 import { jsonResponse, signedInUser, readJsonBody } from "../lib/http.mjs";
 import { hardcoverConfigured, fetchSeries } from "../lib/hardcover.mjs";
 import { findSeriesChanges, indexSeriesBooks } from "../lib/series-lookup.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
 const TIME_BUDGET_MILLISECONDS = 18000;
 const MOST_KEYS_PER_CALL = 100;
 // A series refreshed this recently (and already in English) counts as done.
 const FRESH_FOR_MILLISECONDS = 12 * 60 * 60 * 1000;
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("refresh-series", async function (event, context) {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Use POST" });
   }
@@ -79,4 +80,4 @@ export const handler = async function (event, context) {
   }
   await appendChanges(allChanges);
   return jsonResponse(200, { doneKeys: doneKeys, refreshedKeys: refreshedKeys, rateLimited: rateLimited });
-};
+});

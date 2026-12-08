@@ -4,8 +4,9 @@
 import { connectStorage } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser, readJsonBody } from "../lib/http.mjs";
 import { loadLibrary, saveLibrary, setManualMark, rememberNewSeries } from "../lib/reader-library.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("mark-read", async function (event, context) {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Use POST" });
   }
@@ -31,4 +32,4 @@ export const handler = async function (event, context) {
   }
   await saveLibrary(user.sub, library);
   return jsonResponse(200, { manualMarks: library.manualMarks });
-};
+});

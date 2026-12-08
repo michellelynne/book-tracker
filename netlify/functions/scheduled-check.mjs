@@ -9,10 +9,11 @@
 import { connectStorage, getSeries, saveSeries, getWatchedSeries, appendChanges } from "../lib/storage.mjs";
 import { hardcoverConfigured, fetchSeries } from "../lib/hardcover.mjs";
 import { findSeriesChanges, indexSeriesBooks } from "../lib/series-lookup.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
 const TIME_BUDGET_MILLISECONDS = 25000;
 
-export const handler = async function (event) {
+export const handler = withProblemLog("scheduled-check", async function (event) {
   if (!hardcoverConfigured()) {
     console.log("Scheduled check skipped: HARDCOVER_TOKEN is not set");
     return { statusCode: 200 };
@@ -72,4 +73,4 @@ export const handler = async function (event) {
   await appendChanges(allChanges);
   console.log("Scheduled check refreshed " + refreshedCount + " of " + seriesRecords.length + " series, " + allChanges.length + " changes");
   return { statusCode: 200 };
-};
+});

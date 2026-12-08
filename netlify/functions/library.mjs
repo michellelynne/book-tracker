@@ -5,8 +5,9 @@ import { connectStorage, getSeries } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser } from "../lib/http.mjs";
 import { loadLibrary, saveLibrary } from "../lib/reader-library.mjs";
 import { noteReaderRegion } from "../lib/reader-region.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("library", async function (event, context) {
   const user = signedInUser(context);
   if (!user) {
     return jsonResponse(401, { error: "Please sign in" });
@@ -60,4 +61,4 @@ export const handler = async function (event, context) {
     series: seriesRecords,
     lastImportAt: library.lastImportAt || null
   });
-};
+});

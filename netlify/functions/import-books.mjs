@@ -4,6 +4,7 @@
 import { connectStorage } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser, readJsonBody } from "../lib/http.mjs";
 import { loadLibrary, saveLibrary } from "../lib/reader-library.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
 const MAX_BOOKS_PER_IMPORT = 5000;
 
@@ -35,7 +36,7 @@ function mergeBook(existing, incoming) {
   }
 }
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("import-books", async function (event, context) {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Use POST" });
   }
@@ -94,4 +95,4 @@ export const handler = async function (event, context) {
     return !book.link;
   }).length;
   return jsonResponse(200, { added: addedCount, total: library.books.length, needsSeriesLookup: unlinkedCount });
-};
+});

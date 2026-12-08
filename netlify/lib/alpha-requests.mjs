@@ -78,3 +78,38 @@ export function decideRequest(requestList, requestId, status) {
   request.decidedAt = new Date().toISOString();
   return request;
 }
+
+// Notes on a request how its invite went: { inviteSentAt, inviteEmailSent, inviteError }.
+export function noteInvite(request, result) {
+  request.inviteSentAt = new Date().toISOString();
+  request.inviteEmailSent = Boolean(result.sent);
+  request.inviteError = result.sent ? "" : String(result.error || "").slice(0, 300);
+  return request;
+}
+
+// Marks the request for this email as set up (they chose a password). Returns the request or null.
+export function noteAccountReady(requestList, email) {
+  const wantedEmail = String(email || "").toLowerCase();
+  const request = ((requestList && requestList.requests) || []).find(function (candidate) {
+    return candidate.email === wantedEmail;
+  });
+  if (!request) {
+    return null;
+  }
+  request.accountReadyAt = new Date().toISOString();
+  return request;
+}
+
+// Approved more than `days` ago and still not set up: the invite probably didn't arrive.
+export function stuckInvites(requestList, days, now) {
+  const nowMilliseconds = now || Date.now();
+  return ((requestList && requestList.requests) || []).filter(function (request) {
+    return (
+      request.status === "approved" &&
+      !request.accountReadyAt &&
+      !request.alreadyHadAccount &&
+      request.decidedAt &&
+      nowMilliseconds - Date.parse(request.inviteSentAt || request.decidedAt) > days * 24 * 60 * 60 * 1000
+    );
+  });
+}

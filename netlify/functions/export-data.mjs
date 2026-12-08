@@ -6,10 +6,11 @@
 import { connectStorage, getSeries } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser } from "../lib/http.mjs";
 import { loadLibrary, buildBackup, seriesKeysForBackup, BACKUP_FORMAT } from "../lib/reader-library.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
 export const EXPORT_FORMAT = BACKUP_FORMAT;
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("export-data", async function (event, context) {
   const user = signedInUser(context);
   if (!user) {
     return jsonResponse(401, { error: "Please sign in" });
@@ -25,4 +26,4 @@ export const handler = async function (event, context) {
     }
   }
   return jsonResponse(200, buildBackup(library, seriesRecords));
-};
+});

@@ -3,8 +3,9 @@
 import { connectStorage } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser, readJsonBody } from "../lib/http.mjs";
 import { loadLibrary, saveLibrary, changeSeriesState, SERIES_STATES } from "../lib/reader-library.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("series-state", async function (event, context) {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Use POST" });
   }
@@ -37,4 +38,4 @@ export const handler = async function (event, context) {
   await changeSeriesState(library, body.seriesKey, body.state);
   await saveLibrary(user.sub, library);
   return jsonResponse(200, { seriesKey: body.seriesKey, state: body.state });
-};
+});
