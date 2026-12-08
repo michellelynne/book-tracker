@@ -241,6 +241,22 @@ const BOOK_READER_COUNTS = `
 
 const LATIN_TITLE = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u;
 
+// The title most English editions share. Foreign-looking titles only count when there's no other.
+// Ties go to the shorter title, which leaves off edition notes like "Clothbound Edition".
+export function bestEditionTitle(editionTitles) {
+  const englishLooking = editionTitles.filter(function (title) {
+    return !looksNonEnglish(title);
+  });
+  const pool = englishLooking.length ? englishLooking : editionTitles;
+  const counts = {};
+  pool.forEach(function (title) {
+    counts[title] = (counts[title] || 0) + 1;
+  });
+  return Object.keys(counts).sort(function (firstTitle, secondTitle) {
+    return counts[secondTitle] - counts[firstTitle] || firstTitle.length - secondTitle.length;
+  })[0];
+}
+
 // Which of these books have an edition in the preferred language. Returns null when Hardcover
 // can't answer, so callers fall back to checking the title's alphabet.
 export async function booksInPreferredLanguage(bookIds) {
@@ -255,8 +271,8 @@ export async function booksInPreferredLanguage(bookIds) {
       // The English edition's title. A book's own title on Hardcover is often the original
       // language's ("Der Schrecksenmeister"), even when it has English editions.
       const editionTitle = String(edition.title || "").trim();
-      if (editionTitle && !titles[edition.book_id]) {
-        titles[edition.book_id] = editionTitle;
+      if (editionTitle) {
+        titles[edition.book_id] = (titles[edition.book_id] || []).concat([editionTitle]);
       }
       // Kindle editions have ASINs starting with B0; prefer those for "buy on Kindle" links.
       const asin = String(edition.asin || "").trim().toUpperCase();
@@ -271,7 +287,13 @@ export async function booksInPreferredLanguage(bookIds) {
     });
     englishBookIds.asins = asins;
     englishBookIds.isbns = isbns;
-    englishBookIds.titles = titles;
+    // One title per book: the English editions' most common title, skipping ones that look
+    // foreign ("Royal Assassin" over "Royal Assassin Clothbound Edition"; "The Midnight Library"
+    // over an "English" edition still titled "Keskiyön kirjasto").
+    englishBookIds.titles = {};
+    Object.keys(titles).forEach(function (bookId) {
+      englishBookIds.titles[bookId] = bestEditionTitle(titles[bookId]);
+    });
     return englishBookIds;
   } catch (error) {
     console.warn("Language check failed, falling back to the title's alphabet: " + error.message);
@@ -432,7 +454,9 @@ export async function fetchSeries(seriesId) {
           continue;
         }
       }
-      booksByPosition[position] = bookRecord(book, position, { title: englishTitle });
+      // Every English edition is titled in another language and Open Library had nothing better:
+      // treat it like a book with no English edition.
+      booksByPosition[position] = bookRecord(book, position, looksNonEnglish(englishTitle) ? { title: englishTitle, notEnglish: true } : { title: englishTitle });
       continue;
     }
     // No English edition on Hardcover: try Open Library. If it has none either, the book is kept

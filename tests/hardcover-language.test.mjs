@@ -3,7 +3,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { booksInPreferredLanguage, looksNonEnglish } from "../netlify/lib/hardcover.mjs";
+import { booksInPreferredLanguage, looksNonEnglish, bestEditionTitle } from "../netlify/lib/hardcover.mjs";
 
 test("finds which books have an English edition, with Kindle ASINs and ISBNs", async function () {
   const realFetch = globalThis.fetch;
@@ -107,4 +107,11 @@ test("spots titles that are probably not English, without flagging English ones"
   ["The City of Dreaming Books", "Dragon Wing", "Arrows of the Queen", "The Throne of Bone and Ash", "A Court of Thorns and Roses"].forEach(function (title) {
     assert.ok(!looksNonEnglish(title), title);
   });
+});
+
+test("picks the English editions' usual title", function () {
+  assert.equal(bestEditionTitle(["Royal Assassin Clothbound Edition", "Royal Assassin", "Royal Assassin"]), "Royal Assassin");
+  assert.equal(bestEditionTitle(["Keskiyön kirjasto", "The Midnight Library"]), "The Midnight Library");
+  assert.equal(bestEditionTitle(["The Farseer: Assassin's Quest", "Assassin's Quest"]), "Assassin's Quest", "a tie goes to the shorter title");
+  assert.equal(bestEditionTitle(["Les Cités des Anciens"]), "Les Cités des Anciens", "with nothing else, the foreign title is all there is");
 });
