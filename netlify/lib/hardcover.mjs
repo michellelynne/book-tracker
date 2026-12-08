@@ -28,7 +28,19 @@ function authorizationHeader() {
   return token.toLowerCase().startsWith("bearer ") ? token : "Bearer " + token;
 }
 
+// Hardcover allows 60 requests a minute but only a burst of 10 at once, so requests are also
+// spaced a little over a second apart instead of sent in a rush.
+const MINIMUM_SPACING_MILLISECONDS = 1050;
+let lastRequestAt = 0;
+
 async function waitForRateLimit() {
+  const spacingWait = lastRequestAt + MINIMUM_SPACING_MILLISECONDS - Date.now();
+  if (spacingWait > 0) {
+    await new Promise(function (resolve) {
+      setTimeout(resolve, spacingWait);
+    });
+  }
+  lastRequestAt = Date.now();
   const oneMinuteAgo = Date.now() - 60000;
   requestTimestamps = requestTimestamps.filter(function (timestamp) {
     return timestamp > oneMinuteAgo;
