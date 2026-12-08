@@ -61,6 +61,7 @@ test("sorting by name skips The, A and An; author sorts by last or first name", 
   await withPage(suite, context, PHONE, async function (page) {
     await openApp(page, suite);
     await page.click("#filterPanel summary");
+    await page.waitForSelector("#sortOrder", { state: "visible" });
     await page.selectOption("#sortOrder", "series");
     assert.deepEqual(await namesIn(page, "bookcase-ready"), ["Kingdom of Wells", "The Lantern Saga", "The Zephyr Files"]);
     await page.selectOption("#sortOrder", "author");

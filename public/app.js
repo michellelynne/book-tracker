@@ -1129,6 +1129,12 @@ function localTestSignedOut() {
 /* ---------- Rendering ---------- */
 
 function render() {
+  // Keep Filter and sort open or closed as the reader left it. Its toggle event can arrive after a
+  // redraw has already replaced the panel, so read the panel itself before replacing it.
+  const currentFilterPanel = document.getElementById("filterPanel");
+  if (currentFilterPanel) {
+    state.filtersOpen = currentFilterPanel.open;
+  }
   const toolbar = document.getElementById("toolbar");
   if (!state.user) {
     toolbar.classList.add("hidden");
