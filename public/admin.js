@@ -335,7 +335,7 @@ function problemsHtml(problems) {
   });
   return (
     '<section class="stat-section" id="problems"><h2>Problems' + (open.length ? " (" + open.length + " open)" : "") + "</h2>" +
-    '<p class="note" style="margin-top:0">Anything that went wrong for a reader or the site. New ones are emailed to you; a summary comes every Monday.</p>' +
+    '<p class="note" style="margin-top:0">Anything that went wrong for a reader or the site. The digest email each morning lists the last day of problems, with a weekly summary on Mondays.</p>' +
     (open.length ? '<ul class="request-list">' + open.map(problemRowHtml).join("") + "</ul>" : "<p>No open problems. Everything's working.</p>") +
     (fixed.length ? "<details><summary>Fixed (" + fixed.length + ')</summary><ul class="request-list">' + fixed.map(problemRowHtml).join("") + "</ul></details>" : "") +
     "</section>"

@@ -14,10 +14,6 @@
 [functions."scheduled-check"]
   schedule = "@weekly"
 
-# Monday 12:30 UTC (7:30 am in New York in winter): the weekly health email to Michelle.
-[functions."weekly-health"]
-  schedule = "30 12 * * 1"
-
 # Friendly API paths for the front end.
 [[redirects]]
   from = "/api/*"

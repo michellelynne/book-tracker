@@ -1,6 +1,7 @@
 // The problem log: anything that went wrong for a reader or for the site, kept where Michelle can
-// see it (the Problems section of /admin.html) and emailed to her when a new kind of problem shows
-// up. Modeled on the one on missingcipher.com.
+// see it (the Problems section of /admin.html). Modeled on the one on missingcipher.com. Nothing is
+// emailed the moment it happens: every morning the uptime monitor (in the missing-cipher repo)
+// collects the day's problems from problem-digest.mjs and sends Michelle one email.
 //
 // What records problems:
 //   - every function, through withProblemLog below: a crash, or any answer of 500 or above;
@@ -9,24 +10,21 @@
 //   - readers' browsers (client-problem.mjs): script errors and calls to the site that failed.
 //
 // The same problem again (same kind, same person) adds to its count instead of making a new
-// entry. Alert emails: one per new problem, at most MOST_ALERTS_PER_HOUR an hour, so an outage
-// sends a few emails, not hundreds. Recording a problem never throws.
+// entry. Recording a problem never throws.
 //
 // logEvent writes one line to the function log (Netlify: Logs > Functions), so you can follow
 // what happened even when nothing went wrong. Email addresses are shortened (c***@gmail.com).
 
 import crypto from "node:crypto";
 import { connectStorage, getAdminDocument, saveAdminDocument, listAdminDocumentNames, deleteAdminDocument } from "./storage.mjs";
-import { sendEmail } from "./zoho-mail.mjs";
 import { jsonResponse } from "./http.mjs";
 
 export const PROBLEM_AREAS = ["invite", "account", "email", "import", "series", "backup", "browser", "server"];
-const MOST_ALERTS_PER_HOUR = 5;
 const MOST_DETAILS_LENGTH = 4000;
 const KEEP_FIXED_DAYS = 90;
 const SITE_ADDRESS = "https://sequel-keeper.netlify.app";
 
-// Where alert emails go: ALERT_EMAIL, else the email address inside APP_CONTACT (which is the
+// Where emails about the site go: ALERT_EMAIL, else the email address inside APP_CONTACT (which is the
 // label Hardcover asks for, like "book-tracker (someone@example.com)", not a plain address),
 // else info@michellebrenner.com.
 export function alertAddress() {
@@ -73,34 +71,8 @@ function problemDocumentName(problemId) {
   return "problems/" + problemId;
 }
 
-// True if an alert email may go out now, and counts it.
-async function claimAlertSlot() {
-  const hourDocument = "alert-counts/" + new Date().toISOString().slice(0, 13);
-  const countSoFar = await getAdminDocument(hourDocument, { sent: 0 });
-  if (countSoFar.sent >= MOST_ALERTS_PER_HOUR) {
-    return false;
-  }
-  await saveAdminDocument(hourDocument, { sent: countSoFar.sent + 1 });
-  return true;
-}
-
-export function alertEmail(problem) {
-  return {
-    subject: "Sequel Keeper problem: " + problem.title,
-    body:
-      "Something went wrong on Sequel Keeper.\n\n" +
-      "What: " + problem.title + "\n" +
-      "Where: " + problem.area + "\n" +
-      (problem.email ? "Who: " + problem.email + "\n" : "") +
-      "When: " + problem.firstSeenAt + "\n\n" +
-      "Details:\n" + (problem.details || "(none)") + "\n\n" +
-      "See it and mark it fixed at " + SITE_ADDRESS + "/admin.html#problems\n\n" +
-      "You get at most " + MOST_ALERTS_PER_HOUR + " of these emails an hour; anything past that is still listed on the admin page.\n"
-  };
-}
-
-// Records a problem (or adds to the same open one) and emails Michelle about new ones.
-// report: { area, title, details, email, sameAs, emailAlert }. Never throws.
+// Records a problem, or adds to the same open one.
+// report: { area, title, details, email, sameAs }. Never throws.
 export async function recordProblem(report) {
   try {
     const email = String(report.email || "").trim().toLowerCase();
@@ -120,16 +92,9 @@ export async function recordProblem(report) {
       return saved;
     }
 
-    // New, or back after being marked fixed: a fresh entry, and an email.
+    // New, or back after being marked fixed: a fresh entry.
     const problem = { id: problemId, area: area, title: title, details: details, email: email, firstSeenAt: now, lastSeenAt: now, count: 1, status: "open" };
     await saveAdminDocument(problemDocumentName(problemId), problem);
-    if (report.emailAlert !== false && (await claimAlertSlot())) {
-      const message = alertEmail(problem);
-      const result = await sendEmail(alertAddress(), message.subject, message.body);
-      if (!result.sent) {
-        console.error("[sequel-keeper] problem alert email didn't send:", result.error);
-      }
-    }
     return problem;
   } catch (logError) {
     console.error("[sequel-keeper] couldn't record a problem:", report && report.title, logError);
@@ -147,6 +112,16 @@ export async function listProblems() {
   }
   return problems.sort(function (firstProblem, secondProblem) {
     return String(secondProblem.lastSeenAt).localeCompare(String(firstProblem.lastSeenAt));
+  });
+}
+
+// Problems last seen after since and up to until (Dates), newest first: what the daily email lists.
+export async function problemsSeenBetween(since, until) {
+  const sinceTime = since.getTime();
+  const untilTime = until.getTime();
+  return (await listProblems()).filter(function (problem) {
+    const lastSeenTime = Date.parse(problem.lastSeenAt);
+    return lastSeenTime > sinceTime && lastSeenTime <= untilTime;
   });
 }
 

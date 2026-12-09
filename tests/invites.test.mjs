@@ -1,5 +1,6 @@
 // Alpha invites sent by the site itself (Zoho Mail, not Netlify's mailer), setting up an account
-// from the emailed link, the admin page's account tools, and the problem log with its alerts.
+// from the emailed link, the admin page's account tools, and the problem log (which emails nothing
+// itself: its problems go in the uptime monitor's morning email, see problem-digest.test.mjs).
 // Netlify Identity and Zoho are stood in for by a fake fetch; storage is kept in memory.
 
 import { test, beforeEach, afterEach } from "node:test";
@@ -187,6 +188,7 @@ test("resend emails a new link and the old one stops working", async function ()
   assert.notEqual(firstToken, secondToken);
   assert.equal(await readSetupLink(firstToken), null);
   assert.ok(await readSetupLink(secondToken));
+  assert.equal(fake.tokenRequests, 1, "one Zoho access token is reused for every email");
 });
 
 test("only admins can approve, and only approved requests can be resent", async function () {
@@ -260,7 +262,7 @@ test("the admin accounts list shows who hasn't set up, and an admin can confirm 
   assert.equal((await adminAccounts({ httpMethod: "GET", headers: {} }, reader)).statusCode, 403);
 });
 
-test("a problem is logged once with a count, emailed once, and emailed again if it comes back after a fix", async function () {
+test("a problem is logged once with a count, isn't emailed, and opens again if it comes back after a fix", async function () {
   process.env.ALERT_EMAIL = "alerts@example.com";
   try {
     const first = await recordProblem({ area: "import", title: "An import failed", email: "Reader@Example.com", details: "boom" });
@@ -269,25 +271,23 @@ test("a problem is logged once with a count, emailed once, and emailed again if 
     assert.equal(problems.length, 1);
     assert.equal(problems[0].count, 2);
     assert.equal(problems[0].details, "boom again");
-    assert.equal(fake.emails.length, 1);
-    assert.equal(fake.emails[0].toAddress, "alerts@example.com");
-    assert.match(fake.emails[0].subject, /^Sequel Keeper problem: An import failed/);
+    assert.equal(fake.emails.length, 0, "it waits for the morning email");
     await markProblemFixed(first.id, "fixed it");
     await recordProblem({ area: "import", title: "An import failed", email: "reader@example.com" });
-    assert.equal(fake.emails.length, 2);
     assert.equal((await listProblems())[0].status, "open");
+    assert.equal((await listProblems())[0].count, 1, "a fresh entry");
+    assert.equal(fake.emails.length, 0);
   } finally {
     delete process.env.ALERT_EMAIL;
   }
 });
 
-test("alert emails stop at five an hour, but every problem is still logged", async function () {
+test("an outage sends no emails, but every problem is still logged", async function () {
   for (let problemNumber = 1; problemNumber <= 8; problemNumber = problemNumber + 1) {
     await recordProblem({ area: "server", title: "Problem number " + problemNumber });
   }
   assert.equal((await listProblems()).length, 8);
-  assert.equal(fake.emails.length, 5);
-  assert.equal(fake.tokenRequests, 1, "one Zoho access token is reused for every email");
+  assert.equal(fake.emails.length, 0);
 });
 
 test("a function that crashes or answers 500 is logged, and the reader gets a plain message", async function () {
@@ -322,7 +322,7 @@ test("browsers can report problems, without the address's hash, and made-up kind
   assert.equal(problems.length, 1);
   assert.equal(problems[0].area, "browser");
   assert.doesNotMatch(problems[0].details, /secret-token-value/);
-  assert.equal(fake.emails.length, 1, "a reader stuck on a failed request is emailed about");
+  assert.equal(fake.emails.length, 0, "a reader stuck on a failed request waits for the morning email too");
 });
 
 test("the weekly health email lists invites that were approved but never set up", function () {
@@ -367,9 +367,8 @@ test("alerts go to a real address, even when APP_CONTACT is Hardcover's label te
       return { statusCode: 503, body: JSON.stringify({ error: "Series lookup isn't available right now", adminDetail: "HARDCOVER_TOKEN isn't set in Netlify" }) };
     });
     await missingToken({}, {});
-    assert.equal(fake.emails.length, 1, "the missing setting is emailed");
-    assert.equal(fake.emails[0].toAddress, "owner@example.com");
-    assert.match(fake.emails[0].content, /HARDCOVER_TOKEN isn't set in Netlify/, "the alert says how to fix it");
+    assert.equal(fake.emails.length, 0, "it waits for the morning email");
+    assert.match((await listProblems())[0].details, /HARDCOVER_TOKEN isn't set in Netlify/, "the problem says how to fix it");
   } finally {
     if (savedContact === undefined) {
       delete process.env.APP_CONTACT;
