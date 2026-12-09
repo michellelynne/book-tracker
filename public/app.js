@@ -1156,7 +1156,151 @@ function localTestSignedOut() {
 
 /* ---------- Rendering ---------- */
 
+/* ---------- Setting up an account from the invite email ---------- */
+
+// The invite email links to /#setup=<token>. The token is taken out of the address right away,
+// so it isn't left in the browser's history or shared by accident.
+function takeSetupToken() {
+  const match = /^#setup=([A-Za-z0-9_-]{20,64})$/.exec(window.location.hash || "");
+  if (!match) {
+    return "";
+  }
+  try {
+    history.replaceState(null, "", window.location.pathname + window.location.search);
+  } catch (error) {
+    // Leaving the address as it is only affects the history.
+  }
+  return match[1];
+}
+
+function setupViewHtml() {
+  const setup = state.setup;
+  if (setup.stage === "done") {
+    return (
+      '<div class="empty signed-out" id="setupView">' +
+      "<h2>You're all set</h2>" +
+      '<p role="status">Your account is ready. Sign in with ' + escapeHtml(setup.email) + " and the password you just chose.</p>" +
+      '<div class="button-row"><button class="primary" id="setupSignIn">Sign in</button></div>' +
+      "</div>"
+    );
+  }
+  if (setup.stage === "expired") {
+    return (
+      '<div class="empty signed-out" id="setupView">' +
+      "<h2>This link has expired</h2>" +
+      "<p>" + escapeHtml(setup.error) + "</p>" +
+      '<p class="already-invited">Already chose your password? <button class="secondary" id="setupSignIn">Sign in</button></p>' +
+      "</div>"
+    );
+  }
+  if (setup.stage === "checking") {
+    return '<div class="empty signed-out" id="setupView"><h2>Choose your password</h2><p role="status">Checking your link...</p></div>';
+  }
+  return (
+    '<div class="empty signed-out" id="setupView">' +
+    "<h2>Choose your password</h2>" +
+    "<p>Choose a password for " + escapeHtml(setup.email) + ". You'll use it with your email to sign in.</p>" +
+    '<form id="setupForm" class="alpha-request" novalidate>' +
+    '<input type="email" name="username" autocomplete="username" value="' + escapeHtml(setup.email) + '" class="visually-hidden" tabindex="-1" aria-hidden="true">' +
+    '<label class="field-label" for="setupPassword">Password (at least 8 characters)</label>' +
+    '<input class="text-input" id="setupPassword" type="password" autocomplete="new-password" minlength="8" required aria-describedby="setupError">' +
+    '<label class="field-label" for="setupPasswordAgain">Type it again</label>' +
+    '<input class="text-input" id="setupPasswordAgain" type="password" autocomplete="new-password" minlength="8" required aria-describedby="setupError">' +
+    '<p class="form-error" id="setupError" role="alert">' + escapeHtml(setup.error || "") + "</p>" +
+    '<div class="button-row"><button class="primary" type="submit" id="setupSubmit">Set my password</button></div>' +
+    "</form>" +
+    "</div>"
+  );
+}
+
+async function setupRequest(body) {
+  const response = await fetch("/api/account-setup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  const payload = await response.json().catch(function () {
+    return {};
+  });
+  return { ok: response.ok, status: response.status, payload: payload };
+}
+
+async function checkSetupLink() {
+  const result = await setupRequest({ action: "check", token: state.setup.token }).catch(function () {
+    return { ok: false, status: 0, payload: { error: "Couldn't reach Sequel Keeper. Check your connection and reload the page." } };
+  });
+  if (result.ok) {
+    state.setup.stage = "choose";
+    state.setup.email = result.payload.email;
+  } else {
+    state.setup.stage = "expired";
+    state.setup.error = result.payload.error || "This set-up link didn't work.";
+  }
+  render();
+  const passwordField = document.getElementById("setupPassword");
+  if (passwordField) {
+    passwordField.focus();
+  }
+}
+
+function wireSetupView() {
+  const signInButton = document.getElementById("setupSignIn");
+  if (signInButton) {
+    signInButton.onclick = function () {
+      state.setup = null;
+      render();
+      signIn();
+    };
+  }
+  const form = document.getElementById("setupForm");
+  if (!form) {
+    return;
+  }
+  form.onsubmit = async function (event) {
+    event.preventDefault();
+    const password = document.getElementById("setupPassword").value;
+    const passwordAgain = document.getElementById("setupPasswordAgain").value;
+    const errorLine = document.getElementById("setupError");
+    if (password.length < 8) {
+      errorLine.textContent = "Choose a password of at least 8 characters.";
+      document.getElementById("setupPassword").focus();
+      return;
+    }
+    if (password !== passwordAgain) {
+      errorLine.textContent = "The two passwords don't match.";
+      document.getElementById("setupPasswordAgain").focus();
+      return;
+    }
+    const submitButton = document.getElementById("setupSubmit");
+    submitButton.disabled = true;
+    submitButton.textContent = "Setting it up...";
+    const result = await setupRequest({ action: "finish", token: state.setup.token, password: password }).catch(function () {
+      return { ok: false, status: 0, payload: { error: "Couldn't reach Sequel Keeper. Check your connection and try again." } };
+    });
+    if (result.ok) {
+      state.setup.stage = "done";
+      rememberVisitor("account");
+    } else if (result.status === 410) {
+      state.setup.stage = "expired";
+      state.setup.error = result.payload.error;
+    } else {
+      state.setup.error = result.payload.error || "That didn't work. Please try again.";
+    }
+    render();
+    const focusTarget = document.getElementById("setupSignIn") || document.getElementById("setupPassword");
+    if (focusTarget) {
+      focusTarget.focus();
+    }
+  };
+}
+
 function render() {
+  if (state.setup) {
+    document.getElementById("toolbar").classList.add("hidden");
+    libraryElement.innerHTML = setupViewHtml();
+    wireSetupView();
+    return;
+  }
   // Keep Filter and sort open or closed as the reader left it. Its toggle event can arrive after a
   // redraw has already replaced the panel, so read the panel itself before replacing it.
   const currentFilterPanel = document.getElementById("filterPanel");
@@ -3436,7 +3580,7 @@ identity.on("login", function (user) {
 identity.on("error", function (error) {
   const message = String((error && error.message) || error || "");
   if (/not confirmed|invalid|no user|not found|signups not allowed/i.test(message)) {
-    showToast("Can't sign in yet? Open the invite email and set your password first. If you haven't been invited, ask to join the alpha.");
+    showToast("Can't sign in yet? Open your invite email from info@michellebrenner.com and choose your password first. If you haven't been invited, ask to join the alpha.");
   }
 });
 identity.on("logout", function () {
@@ -3459,6 +3603,12 @@ async function openLibrary() {
 }
 
 async function start() {
+  const setupToken = takeSetupToken();
+  if (setupToken) {
+    state.setup = { token: setupToken, stage: "checking", email: "", error: "" };
+    render();
+    checkSetupLink();
+  }
   const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
   if (isLocal) {
     const session = await fetch("/api/local-session").then(function (response) {

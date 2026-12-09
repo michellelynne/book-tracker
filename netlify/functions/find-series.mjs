@@ -8,13 +8,14 @@ import { jsonResponse, signedInUser } from "../lib/http.mjs";
 import { loadLibrary, saveLibrary, rememberNewSeries } from "../lib/reader-library.mjs";
 import { hardcoverConfigured, hardcoverRequestCount } from "../lib/hardcover.mjs";
 import { linkBookToSeries, needsLookup } from "../lib/series-lookup.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
 const BOOKS_PER_CALL = 25;
 // Stop a call after this many Hardcover requests; the browser waits about a second per request.
 const HARDCOVER_REQUESTS_PER_CALL = 12;
 const TIME_BUDGET_MILLISECONDS = 8000;
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("find-series", async function (event, context) {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Use POST" });
   }
@@ -65,4 +66,4 @@ export const handler = async function (event, context) {
     hardcoverRequests: hardcoverRequestCount() - requestsAtStart,
     errors: errors
   });
-};
+});

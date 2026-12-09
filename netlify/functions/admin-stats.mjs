@@ -5,6 +5,7 @@
 import { connectStorage, getWatchedSeries, getSeries, listReaderIds, listChangeLogs } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser, isAdmin } from "../lib/http.mjs";
 import { loadLibrary } from "../lib/reader-library.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
 function countInto(counts, key) {
   const label = key || "Unknown";
@@ -22,7 +23,7 @@ function sortedEntries(counts, limit) {
     });
 }
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("admin-stats", async function (event, context) {
   const user = signedInUser(context);
   if (!isAdmin(user)) {
     return jsonResponse(403, { error: "Admins only" });
@@ -87,4 +88,4 @@ export const handler = async function (event, context) {
     places: { countries: sortedEntries(countries, 20), regions: sortedEntries(regions, 20), libraries: sortedEntries(libraries, 20) },
     notifications: { changesFound: totalChanges, byType: sortedEntries(changesByType, 10), recentChecks: recentChecks, alertsSent: alertsSent }
   });
-};
+});

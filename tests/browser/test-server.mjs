@@ -107,13 +107,67 @@ const apiHandlers = {
   "alpha-requests": function (library, body, alphaRequests) {
     if (body.id) {
       const request = alphaRequests.requests.find((candidate) => candidate.id === body.id);
+      if (body.decision === "resend") {
+        return { request: request, invite: "email-failed", error: "Zoho Mail isn't set up", link: "http://localhost/#setup=resent-link-for-tests-0001" };
+      }
       request.status = body.decision === "approve" ? "approved" : "declined";
       request.decidedAt = new Date().toISOString();
-      return { request: request, invite: request.status === "approved" ? "invited" : null };
+      if (request.status === "approved") {
+        request.inviteSentAt = request.decidedAt;
+        request.inviteEmailSent = true;
+      }
+      return { request: request, invite: request.status === "approved" ? "sent" : null };
     }
     return alphaRequests;
+  },
+  "admin-accounts": function (library, body, alphaRequests, serverState) {
+    if (body.userId) {
+      const account = serverState.accounts.find((candidate) => candidate.id === body.userId);
+      if (body.action === "confirm") {
+        account.status = "confirmed";
+        account.confirmedAt = new Date().toISOString();
+        return { message: "Confirmed " + account.email + "." };
+      }
+      if (body.action === "make-setup-link") {
+        return { link: "http://localhost/#setup=copied-link-for-tests-0001", message: "New set-up link for " + account.email + "." };
+      }
+      account.setupLinkSentAt = new Date().toISOString();
+      return { message: "Emailed a new set-up link to " + account.email + "." };
+    }
+    return { accounts: serverState.accounts };
+  },
+  "admin-problems": function (library, body, alphaRequests, serverState) {
+    if (body.id) {
+      const problem = serverState.problems.find((candidate) => candidate.id === body.id);
+      problem.status = "fixed";
+      problem.fixedAt = new Date().toISOString();
+      return { problem: problem };
+    }
+    return { problems: serverState.problems };
+  },
+  "account-setup": function (library, body) {
+    if (body.token !== "good-setup-token-for-tests-0001") {
+      return { statusCode: 410, error: "This set-up link has expired or was already used. Ask for a new one by replying to your invite email." };
+    }
+    if (body.action === "finish" && String(body.password || "").length < 8) {
+      return { statusCode: 400, error: "Choose a password of at least 8 characters." };
+    }
+    return { email: "caryn@example.com" };
   }
 };
+
+function sampleAccounts() {
+  return [
+    { id: "user-0001-caryn", email: "caryn@example.com", name: "Caryn Reader", status: "invited", roles: [], createdAt: "2026-12-08T18:35:00.000Z", invitedAt: "2026-12-08T18:35:00.000Z", confirmedAt: null, lastSignInAt: null, setupLinkSentAt: null },
+    { id: "user-0002-admin", email: "admin@example.com", name: "Admin Person", status: "confirmed", roles: ["admin"], createdAt: "2026-12-07T12:00:00.000Z", invitedAt: null, confirmedAt: "2026-12-07T12:00:00.000Z", lastSignInAt: "2026-12-08T12:00:00.000Z", setupLinkSentAt: null }
+  ];
+}
+
+function sampleProblems() {
+  return [
+    { id: "a1b2c3d4e5f6a1b2c3d4e5f6", area: "invite", title: "An alpha invite email didn't send", details: "Zoho Mail answered 500", email: "dana@example.com", firstSeenAt: "2026-12-08T18:00:00.000Z", lastSeenAt: "2026-12-08T18:00:00.000Z", count: 1, status: "open" }
+  ];
+}
 
 function sampleAlphaRequests() {
   return { requests: [
@@ -138,7 +192,7 @@ function readFormBody(request) {
 export async function startTestServer() {
   let library = buildFakeLibrary();
   let alphaRequests = sampleAlphaRequests();
-  const serverState = { restoreCalls: 0 };
+  const serverState = { restoreCalls: 0, accounts: sampleAccounts(), problems: sampleProblems() };
   const calls = [];
   const server = http.createServer(async function (request, response) {
     const requestPath = decodeURIComponent(request.url.split("?")[0]);
@@ -148,7 +202,13 @@ export async function startTestServer() {
       calls.push({ name: name, body: body });
       const handler = apiHandlers[name];
       response.setHeader("Content-Type", "application/json");
-      response.end(JSON.stringify(handler ? handler(library, body, alphaRequests, serverState) : {}));
+      const answer = handler ? handler(library, body, alphaRequests, serverState) : {};
+      // A handler can answer with an error status by including statusCode.
+      if (answer && answer.statusCode) {
+        response.statusCode = answer.statusCode;
+        delete answer.statusCode;
+      }
+      response.end(JSON.stringify(answer));
       return;
     }
     // Netlify Forms: a form posted to a page is recorded as "form:<form-name>".
@@ -184,6 +244,8 @@ export async function startTestServer() {
       library = buildFakeLibrary();
       alphaRequests = sampleAlphaRequests();
       serverState.restoreCalls = 0;
+      serverState.accounts = sampleAccounts();
+      serverState.problems = sampleProblems();
       calls.length = 0;
     },
     // A book that's in the world but in none of its smaller series is linked to the world's own

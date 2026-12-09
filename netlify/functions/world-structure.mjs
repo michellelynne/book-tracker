@@ -5,8 +5,9 @@ import { connectStorage, getSeries, saveSeries } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser, readJsonBody } from "../lib/http.mjs";
 import { hardcoverConfigured, fetchSeries } from "../lib/hardcover.mjs";
 import { ensureWorldStructure } from "../lib/series-lookup.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("world-structure", async function (event, context) {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Use POST" });
   }
@@ -37,4 +38,4 @@ export const handler = async function (event, context) {
   } catch (error) {
     return jsonResponse(200, { world: worldRecord, error: error.message });
   }
-};
+});

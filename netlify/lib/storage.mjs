@@ -12,6 +12,9 @@ import { connectLambda, getStore } from "@netlify/blobs";
 import { openValue, sealValue } from "./data-encryption.mjs";
 
 export function connectStorage(event) {
+  if (memoryStores) {
+    return;
+  }
   // Lambda-style functions must hand the request to Blobs before using a store.
   connectLambda(event);
 }
@@ -21,7 +24,52 @@ export function connectStorage(event) {
 // default, and any environment that rejects it falls back the same way.
 let strongConsistencyAvailable = process.env.NETLIFY_DEV !== "true";
 
+// Unit tests swap in stores kept in memory (useMemoryStorageForTests), so code that saves and
+// reads documents can be tested without Netlify.
+let memoryStores = null;
+
+function memoryStore(storeName) {
+  if (!memoryStores[storeName]) {
+    memoryStores[storeName] = new Map();
+  }
+  const entries = memoryStores[storeName];
+  return {
+    get: async function (key) {
+      return entries.has(key) ? JSON.parse(entries.get(key)) : null;
+    },
+    setJSON: async function (key, value) {
+      entries.set(key, JSON.stringify(value));
+    },
+    delete: async function (key) {
+      entries.delete(key);
+    },
+    list: async function (options) {
+      const prefix = (options && options.prefix) || "";
+      const keys = Array.from(entries.keys()).filter(function (key) {
+        return key.startsWith(prefix);
+      });
+      if (options && options.directories) {
+        const directories = new Set();
+        keys.forEach(function (key) {
+          if (key.indexOf("/") > 0) {
+            directories.add(key.slice(0, key.indexOf("/") + 1));
+          }
+        });
+        return { blobs: [], directories: Array.from(directories) };
+      }
+      return { blobs: keys.map(function (key) { return { key: key }; }) };
+    }
+  };
+}
+
+export function useMemoryStorageForTests() {
+  memoryStores = {};
+}
+
 function openStore(storeName) {
+  if (memoryStores) {
+    return memoryStore(storeName);
+  }
   if (strongConsistencyAvailable) {
     return getStore({ name: storeName, consistency: "strong" });
   }
@@ -162,4 +210,18 @@ export async function getAdminDocument(documentName, fallbackValue) {
 
 export async function saveAdminDocument(documentName, value) {
   await adminStore().setJSON(documentName, await sealValue(value));
+}
+
+export async function deleteAdminDocument(documentName) {
+  await adminStore().delete(documentName);
+}
+
+// Names of the admin documents that start with a prefix, like "problems/".
+export async function listAdminDocumentNames(prefix) {
+  const listing = await withConsistencyFallback(function () {
+    return adminStore().list({ prefix: prefix });
+  });
+  return (listing.blobs || []).map(function (blob) {
+    return blob.key;
+  });
 }

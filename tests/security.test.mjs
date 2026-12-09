@@ -30,7 +30,7 @@ test("no secrets are written into the code", function () {
     { name: "a JSON web token", pattern: /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/ },
     { name: "a private key", pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
     { name: "an API key", pattern: /(sk|pk|rk)_(live|test)_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}/ },
-    { name: "a token assigned in code", pattern: /(HARDCOVER_TOKEN|DATA_ENCRYPTION_KEY)\s*[:=]\s*["'][^"']{8,}["']/ }
+    { name: "a token assigned in code", pattern: /(HARDCOVER_TOKEN|DATA_ENCRYPTION_KEY|ZOHO_CLIENT_SECRET|ZOHO_REFRESH_TOKEN)\s*[:=]\s*["'][^"']{8,}["']/ }
   ];
   const problems = [];
   sourceFiles.forEach(function (relativePath) {
@@ -54,7 +54,10 @@ test(".env files are never committed", function () {
 test("every private endpoint requires sign-in", function () {
   // submission-created runs for Netlify form submissions (the alpha request form, filled in by
   // people who aren't signed in yet); it can only add a pending request that an admin must approve.
-  const publicEndpoints = ["local-session.mjs", "scheduled-check.mjs", "submission-created.mjs"];
+  // account-setup is opened from the invite email's link, before the person has a password; the
+  // long random token in the link is its proof. client-problem takes error reports from any
+  // browser and only adds to the problem log. weekly-health runs on a schedule.
+  const publicEndpoints = ["local-session.mjs", "scheduled-check.mjs", "submission-created.mjs", "account-setup.mjs", "client-problem.mjs", "weekly-health.mjs"];
   const problems = [];
   fs.readdirSync(path.join(projectRoot, "netlify/functions")).forEach(function (fileName) {
     if (publicEndpoints.includes(fileName)) {
@@ -71,6 +74,28 @@ test("every private endpoint requires sign-in", function () {
 test("the stats endpoint is admins only", function () {
   const text = fs.readFileSync(path.join(projectRoot, "netlify/functions/admin-stats.mjs"), "utf8");
   assert.match(text, /if \(!isAdmin\(user\)\)/);
+});
+
+test("the accounts, problems and alpha request endpoints are admins only", function () {
+  ["admin-accounts.mjs", "admin-problems.mjs", "alpha-requests.mjs"].forEach(function (fileName) {
+    const text = fs.readFileSync(path.join(projectRoot, "netlify/functions", fileName), "utf8");
+    assert.match(text, /if \(!isAdmin\((user|signedIn)\)\)/, fileName + " must check for an admin");
+  });
+});
+
+test("every function records its failures in the problem log", function () {
+  const loggedSeparately = ["client-problem.mjs", "weekly-health.mjs", "local-session.mjs"];
+  const problems = [];
+  fs.readdirSync(path.join(projectRoot, "netlify/functions")).forEach(function (fileName) {
+    if (loggedSeparately.includes(fileName)) {
+      return;
+    }
+    const text = fs.readFileSync(path.join(projectRoot, "netlify/functions", fileName), "utf8");
+    if (!/export const handler = withProblemLog\(/.test(text)) {
+      problems.push(fileName + " isn't wrapped in withProblemLog");
+    }
+  });
+  assert.deepEqual(problems, []);
 });
 
 test("the local test reader only exists under netlify dev", async function () {

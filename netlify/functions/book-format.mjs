@@ -5,8 +5,9 @@
 import { connectStorage } from "../lib/storage.mjs";
 import { jsonResponse, signedInUser, readJsonBody } from "../lib/http.mjs";
 import { loadLibrary, saveLibrary, setFormatMark, BOOK_FORMATS } from "../lib/reader-library.mjs";
+import { withProblemLog } from "../lib/problems.mjs";
 
-export const handler = async function (event, context) {
+export const handler = withProblemLog("book-format", async function (event, context) {
   if (event.httpMethod !== "POST") {
     return jsonResponse(405, { error: "Use POST" });
   }
@@ -29,4 +30,4 @@ export const handler = async function (event, context) {
   setFormatMark(library, seriesKey, String(position), format, typeof body.title === "string" ? body.title.slice(0, 300) : "");
   await saveLibrary(user.sub, library);
   return jsonResponse(200, { formatMarks: library.formatMarks });
-};
+});

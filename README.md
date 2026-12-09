@@ -53,6 +53,30 @@ The **+** sheet has **Download a backup** and **Restore from a backup**. A backu
 
 `/admin.html` shows readers, series tracked, where readers are (country and state or region from each reader's latest visit, never a city), libraries, series updates found by the scheduled check, and alerts sent (0 until email alerts exist). Only accounts with the `admin` role can load it: in Netlify, go to Identity, open your user, and add the role `admin`. Under `netlify dev` the local test reader counts as an admin.
 
+## Invites, accounts and the problem log
+
+Netlify Identity's own emails (invites, confirmations, password resets) stopped arriving in
+November 2026, and sending them from your own address needs Netlify Pro. So Sequel Keeper sends
+its own, from info@michellebrenner.com through Zoho Mail, the same way missingcipher.com does:
+
+- **Approving an alpha request** makes the account and emails a set-up link
+  (`/#setup=<token>`). The person chooses a password there, which also confirms the account.
+  Links work for a week, once. If the email doesn't send, the admin page shows the link to copy.
+- **Accounts** on the admin page lists everyone not set up yet, with *Email a set-up link*,
+  *Copy a set-up link* and *Confirm email* (for someone with a password who's stuck at "Email not
+  confirmed"). Accounts already set up get *Email a new password link* instead of Netlify's reset.
+- **Problems** on the admin page: every function's crashes and 500s, invite emails that didn't
+  send, and errors from readers' browsers. A new problem is emailed to you (at most 5 an hour),
+  and the weekly health email (Mondays, 12:30 UTC) lists open problems and invites that were
+  approved but never set up.
+- **Logs:** functions write lines starting `[sequel-keeper]` (Netlify: Logs > Functions), with
+  email addresses shortened, so you can follow each request, invite and set-up.
+
+Settings (Project configuration > Environment variables), the same values as missing-cipher:
+`ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN`, `ZOHO_MAIL_ACCOUNT_ID`, and
+optionally `ZOHO_MAIL_FROM`, `ZOHO_ACCOUNTS_URL`, `ZOHO_MAIL_API_URL`, and `ALERT_EMAIL` (where
+alerts go; defaults to `APP_CONTACT`, then info@michellebrenner.com).
+
 ## Changing how often the scheduled check runs
 
 Edit the `schedule` line in `netlify.toml` (for example `@daily`, `@weekly`, or a cron like `0 6 * * 1`) and redeploy. Nothing else changes.

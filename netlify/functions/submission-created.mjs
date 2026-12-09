@@ -9,8 +9,9 @@
 import { connectStorage, getAdminDocument, saveAdminDocument } from "../lib/storage.mjs";
 import { jsonResponse, readJsonBody } from "../lib/http.mjs";
 import { requestFromSubmission, addRequest } from "../lib/alpha-requests.mjs";
+import { withProblemLog, logEvent } from "../lib/problems.mjs";
 
-export const handler = async function (event) {
+export const handler = withProblemLog("submission-created", async function (event) {
   const body = readJsonBody(event);
   const payload = body.payload || {};
   if (payload.form_name !== "alpha-request") {
@@ -24,5 +25,6 @@ export const handler = async function (event) {
   const requestList = await getAdminDocument("alpha-requests", { requests: [] });
   const result = addRequest(requestList, request);
   await saveAdminDocument("alpha-requests", result.list);
+  logEvent("invite", result.added ? "request-received" : "request-repeated", { email: request.email });
   return jsonResponse(200, { added: result.added });
-};
+});
