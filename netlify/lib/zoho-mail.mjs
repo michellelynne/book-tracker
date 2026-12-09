@@ -133,3 +133,17 @@ export async function sendEmail(toAddress, subject, bodyText) {
 export function forgetZohoTokenForTests() {
   tokenInMemory = null;
 }
+
+// For the settings check: can this site get a Zoho access token? Sends nothing.
+export async function checkZohoAccess() {
+  const settings = zohoMailSettings();
+  if (!settings) {
+    return { ok: false, detail: "ZOHO_CLIENT_ID, ZOHO_CLIENT_SECRET, ZOHO_REFRESH_TOKEN or ZOHO_MAIL_ACCOUNT_ID is missing." };
+  }
+  try {
+    await accessToken(settings);
+    return { ok: true, detail: "Zoho Mail accepted the settings." };
+  } catch (error) {
+    return { ok: false, detail: error.message + ". A value may be a pasted mask (asterisks) instead of the real secret." };
+  }
+}

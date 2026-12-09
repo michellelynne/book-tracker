@@ -151,6 +151,15 @@ const apiHandlers = {
     }
     return { problems: serverState.problems };
   },
+  "admin-health": function (library, body, alphaRequests, serverState, method) {
+    if (method === "POST") {
+      serverState.settingsCheck = {
+        checkedAt: new Date().toISOString(), allOk: true, trigger: "run from the admin page",
+        checks: [{ name: "Hardcover (finding series)", ok: true, detail: "Hardcover accepted the token." }]
+      };
+    }
+    return { check: serverState.settingsCheck };
+  },
   "account-setup": function (library, body) {
     if (body.token !== "good-setup-token-for-tests-0001") {
       return { statusCode: 410, error: "This set-up link has expired or was already used. Ask for a new one by replying to your invite email." };
@@ -167,6 +176,17 @@ function sampleAccounts() {
     { id: "user-0001-caryn", email: "caryn@example.com", name: "Caryn Reader", status: "invited", roles: [], createdAt: "2026-12-08T18:35:00.000Z", invitedAt: "2026-12-08T18:35:00.000Z", confirmedAt: null, lastSignInAt: null, setupLinkSentAt: null },
     { id: "user-0002-admin", email: "admin@example.com", name: "Admin Person", status: "confirmed", roles: ["admin"], createdAt: "2026-12-07T12:00:00.000Z", invitedAt: null, confirmedAt: "2026-12-07T12:00:00.000Z", lastSignInAt: "2026-12-08T12:00:00.000Z", setupLinkSentAt: null }
   ];
+}
+
+// The last check after a deploy: the Hardcover token was missing.
+function sampleSettingsCheck() {
+  return {
+    checkedAt: "2026-12-09T07:00:00.000Z", allOk: false, trigger: "after a production main deploy",
+    checks: [
+      { name: "Hardcover (finding series)", ok: false, detail: "HARDCOVER_TOKEN isn't set, so no series can be found." },
+      { name: "Zoho Mail (invites and alerts)", ok: true, detail: "Zoho Mail accepted the settings." }
+    ]
+  };
 }
 
 function sampleProblems() {
@@ -198,7 +218,7 @@ function readFormBody(request) {
 export async function startTestServer() {
   let library = buildFakeLibrary();
   let alphaRequests = sampleAlphaRequests();
-  const serverState = { restoreCalls: 0, accounts: sampleAccounts(), problems: sampleProblems() };
+  const serverState = { restoreCalls: 0, accounts: sampleAccounts(), problems: sampleProblems(), settingsCheck: sampleSettingsCheck() };
   const calls = [];
   const server = http.createServer(async function (request, response) {
     const requestPath = decodeURIComponent(request.url.split("?")[0]);
@@ -208,7 +228,7 @@ export async function startTestServer() {
       calls.push({ name: name, body: body });
       const handler = apiHandlers[name];
       response.setHeader("Content-Type", "application/json");
-      const answer = handler ? handler(library, body, alphaRequests, serverState) : {};
+      const answer = handler ? handler(library, body, alphaRequests, serverState, request.method) : {};
       // A handler can answer with an error status by including statusCode.
       if (answer && answer.statusCode) {
         response.statusCode = answer.statusCode;
@@ -251,6 +271,7 @@ export async function startTestServer() {
       alphaRequests = sampleAlphaRequests();
       serverState.restoreCalls = 0;
       serverState.findSeriesFails = false;
+      serverState.settingsCheck = sampleSettingsCheck();
       serverState.pretendLive = false;
       serverState.accounts = sampleAccounts();
       serverState.problems = sampleProblems();

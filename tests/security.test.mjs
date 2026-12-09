@@ -56,8 +56,9 @@ test("every private endpoint requires sign-in", function () {
   // people who aren't signed in yet); it can only add a pending request that an admin must approve.
   // account-setup is opened from the invite email's link, before the person has a password; the
   // long random token in the link is its proof. client-problem takes error reports from any
-  // browser and only adds to the problem log. weekly-health runs on a schedule.
-  const publicEndpoints = ["local-session.mjs", "scheduled-check.mjs", "submission-created.mjs", "account-setup.mjs", "client-problem.mjs", "weekly-health.mjs"];
+  // browser and only adds to the problem log. weekly-health runs on a schedule, and
+  // deploy-succeeded runs when Netlify finishes a deploy; both only check and report.
+  const publicEndpoints = ["local-session.mjs", "scheduled-check.mjs", "submission-created.mjs", "account-setup.mjs", "client-problem.mjs", "weekly-health.mjs", "deploy-succeeded.mjs"];
   const problems = [];
   fs.readdirSync(path.join(projectRoot, "netlify/functions")).forEach(function (fileName) {
     if (publicEndpoints.includes(fileName)) {
@@ -77,14 +78,14 @@ test("the stats endpoint is admins only", function () {
 });
 
 test("the accounts, problems and alpha request endpoints are admins only", function () {
-  ["admin-accounts.mjs", "admin-problems.mjs", "alpha-requests.mjs"].forEach(function (fileName) {
+  ["admin-accounts.mjs", "admin-problems.mjs", "alpha-requests.mjs", "admin-health.mjs"].forEach(function (fileName) {
     const text = fs.readFileSync(path.join(projectRoot, "netlify/functions", fileName), "utf8");
     assert.match(text, /if \(!isAdmin\((user|signedIn)\)\)/, fileName + " must check for an admin");
   });
 });
 
 test("every function records its failures in the problem log", function () {
-  const loggedSeparately = ["client-problem.mjs", "weekly-health.mjs", "local-session.mjs"];
+  const loggedSeparately = ["client-problem.mjs", "weekly-health.mjs", "local-session.mjs", "deploy-succeeded.mjs"];
   const problems = [];
   fs.readdirSync(path.join(projectRoot, "netlify/functions")).forEach(function (fileName) {
     if (loggedSeparately.includes(fileName)) {

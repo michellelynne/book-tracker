@@ -528,3 +528,20 @@ export async function fetchBookMemberships(bookIds) {
   }
   return memberships;
 }
+
+// For the settings check: does Hardcover accept this site's token? One small request.
+export async function checkHardcoverToken() {
+  if (!hardcoverConfigured()) {
+    return { ok: false, detail: "HARDCOVER_TOKEN isn't set, so no series can be found." };
+  }
+  try {
+    const data = await runQuery("query { me { id } }", {});
+    const me = Array.isArray(data.me) ? data.me[0] : data.me;
+    if (!me || !me.id) {
+      return { ok: false, detail: "Hardcover didn't recognize the token. Copy it again from hardcover.app (Account settings, Hardcover API)." };
+    }
+    return { ok: true, detail: "Hardcover accepted the token." };
+  } catch (error) {
+    return { ok: false, detail: error.message + ". Copy the token again from hardcover.app (Account settings, Hardcover API)." };
+  }
+}

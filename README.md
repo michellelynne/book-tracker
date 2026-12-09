@@ -69,6 +69,10 @@ its own, from info@michellebrenner.com through Zoho Mail, the same way missingci
   send, and errors from readers' browsers. A new problem is emailed to you (at most 5 an hour),
   and the weekly health email (Mondays, 12:30 UTC) lists open problems and invites that were
   approved but never set up.
+- **Settings check:** after every successful deploy, `deploy-succeeded` tests the settings for
+  real (one Hardcover request, one Zoho token), checks for a pasted asterisk mask, a missing
+  encryption key, and an alert address that isn't an email, and emails you about anything wrong.
+  The admin page shows the last result and can run it again. Values are never shown.
 - **Logs:** functions write lines starting `[sequel-keeper]` (Netlify: Logs > Functions), with
   email addresses shortened, so you can follow each request, invite and set-up.
 
