@@ -1,7 +1,8 @@
 // POST /api/client-problem  { kind, message, details, page }
 // Where readers' browsers report problems (public/problem-report.js):
-//   "script-error"    a script on the page broke. Logged on the admin page, no email.
-//   "request-failed"  a call to the site failed, so a reader was stuck. Logged and emailed.
+//   "script-error"    a script on the page broke.
+//   "request-failed"  a call to the site failed, so a reader was stuck.
+// Both are logged on the admin page and listed in the next morning's problem email.
 // Nothing about the reader is kept: no IP address, no cookies, no form contents. At most
 // MOST_REPORTS_PER_HOUR are kept an hour, so nobody can flood the log. Always answers 204.
 
@@ -53,8 +54,7 @@ export const handler = async function (event) {
     area: "browser",
     title: (isRequestFailure ? "A reader's browser couldn't finish a request: " : "A script broke in a reader's browser: ") + message.slice(0, 120),
     details: "Page: " + pagePath + "\n" + cleanText(report.details, 1500) + "\nBrowser: " + cleanText(report.browser, 200),
-    sameAs: "browser|" + kind + "|" + pagePath + "|" + message.slice(0, 200),
-    emailAlert: isRequestFailure
+    sameAs: "browser|" + kind + "|" + pagePath + "|" + message.slice(0, 200)
   });
   return NOTHING_TO_SAY;
 };

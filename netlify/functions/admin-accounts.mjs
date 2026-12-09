@@ -76,7 +76,7 @@ export const handler = withProblemLog("admin-accounts", async function (event, c
     const result = await sendSetupLink(user, siteOriginFrom(event));
     logEvent("account", result.sent ? "setup-link-emailed" : "setup-link-email-failed", { email: user.email, error: result.error });
     if (!result.sent) {
-      await recordProblem({ area: "email", title: "A set-up link email didn't send", details: result.error, email: user.email, emailAlert: false });
+      await recordProblem({ area: "email", title: "A set-up link email didn't send", details: result.error, email: user.email });
       return jsonResponse(200, { link: result.link, message: "The email didn't send (" + result.error + "). Copy this link and send it another way." });
     }
     return jsonResponse(200, { message: "Emailed a new set-up link to " + user.email + "." });

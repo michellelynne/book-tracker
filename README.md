@@ -66,12 +66,15 @@ its own, from info@michellebrenner.com through Zoho Mail, the same way missingci
   *Copy a set-up link* and *Confirm email* (for someone with a password who's stuck at "Email not
   confirmed"). Accounts already set up get *Email a new password link* instead of Netlify's reset.
 - **Problems** on the admin page: every function's crashes and 500s, invite emails that didn't
-  send, and errors from readers' browsers. A new problem is emailed to you (at most 5 an hour),
-  and the weekly health email (Mondays, 12:30 UTC) lists open problems and invites that were
-  approved but never set up.
+  send, and errors from readers' browsers. Nothing is emailed when it happens. Every morning at
+  8 AM New York time, the uptime monitor (`uptime-monitor/` in the missing-cipher repo) reads the
+  last 24 hours of problems from `problem-digest` and sends one email covering all your sites. On
+  Mondays that email also has the weekly health summary: alpha requests, invites, open problems,
+  and invites that were approved but never set up. `problem-digest` only answers the monitor,
+  which sends `DIGEST_KEY` (a Netlify setting here, and a Worker secret there, with the same value).
 - **Settings check:** after every successful deploy, `deploy-succeeded` tests the settings for
   real (one Hardcover request, one Zoho token), checks for a pasted asterisk mask, a missing
-  encryption key, and an alert address that isn't an email, and emails you about anything wrong.
+  encryption key, and an alert address that isn't an email, and logs anything wrong as a problem.
   The admin page shows the last result and can run it again. Values are never shown.
 - **Logs:** functions write lines starting `[sequel-keeper]` (Netlify: Logs > Functions), with
   email addresses shortened, so you can follow each request, invite and set-up.

@@ -1,6 +1,7 @@
 // The settings check: the live site's settings are tested after every deploy and from the admin
 // page, so a missing Hardcover token, a pasted asterisk mask, or an alert address that isn't an
-// email address (each of which broke the alpha once) is caught and emailed right away.
+// email address (each of which broke the alpha once) is caught, logged, and in the next morning's
+// problem email.
 
 import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
@@ -121,14 +122,14 @@ test("Zoho settings that Zoho refuses, or that are missing, fail the check", asy
   assert.match(missing.checks[1].detail, /missing/);
 });
 
-test("after a deploy, a broken setting is logged, emailed, and saved for the admin page", async function () {
+test("after a deploy, a broken setting is logged for the morning email, and saved for the admin page", async function () {
   delete process.env.HARDCOVER_TOKEN;
   await deploySucceeded({ body: JSON.stringify({ payload: { context: "production", branch: "main" } }) });
   const problems = await listProblems();
   assert.equal(problems.length, 1);
   assert.equal(problems[0].title, "Setting problem: Hardcover (finding series)");
-  assert.equal(fake.emails.length, 1, "the alert email went out");
-  assert.equal(fake.emails[0].toAddress, "owner@example.com");
+  assert.match(problems[0].details, /HARDCOVER_TOKEN isn't set/);
+  assert.equal(fake.emails.length, 0, "nothing is emailed right away");
   const saved = await lastSettingsCheck();
   assert.equal(saved.allOk, false);
   assert.equal(saved.trigger, "after a production main deploy");

@@ -34,8 +34,7 @@ async function inviteToAccount(identity, request, siteOrigin) {
       area: "invite",
       title: "An alpha invite email didn't send",
       details: result.error + "\nCopy their set-up link from Accounts on the admin page and send it another way, or try Resend invite.",
-      email: request.email,
-      emailAlert: false
+      email: request.email
     });
     return { invite: "email-failed", link: result.link, error: result.error };
   }
@@ -81,7 +80,7 @@ export const handler = withProblemLog("alpha-requests", async function (event, c
     try {
       inviteResult = await inviteToAccount(identity, request, siteOriginFrom(event));
     } catch (error) {
-      await recordProblem({ area: "invite", title: "An alpha invite couldn't be sent", details: describeError(error), email: request.email, emailAlert: false });
+      await recordProblem({ area: "invite", title: "An alpha invite couldn't be sent", details: describeError(error), email: request.email });
       return jsonResponse(502, { error: "Netlify Identity didn't take the invite: " + error.message });
     }
     request.alreadyHadAccount = inviteResult.invite === "already-registered";

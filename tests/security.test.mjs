@@ -56,9 +56,10 @@ test("every private endpoint requires sign-in", function () {
   // people who aren't signed in yet); it can only add a pending request that an admin must approve.
   // account-setup is opened from the invite email's link, before the person has a password; the
   // long random token in the link is its proof. client-problem takes error reports from any
-  // browser and only adds to the problem log. weekly-health runs on a schedule, and
-  // deploy-succeeded runs when Netlify finishes a deploy; both only check and report.
-  const publicEndpoints = ["local-session.mjs", "scheduled-check.mjs", "submission-created.mjs", "account-setup.mjs", "client-problem.mjs", "weekly-health.mjs", "deploy-succeeded.mjs"];
+  // browser and only adds to the problem log. problem-digest answers only the uptime monitor,
+  // which proves who it is with DIGEST_KEY (tested in problem-digest.test.mjs), and
+  // deploy-succeeded runs when Netlify finishes a deploy and only checks and reports.
+  const publicEndpoints = ["local-session.mjs", "scheduled-check.mjs", "submission-created.mjs", "account-setup.mjs", "client-problem.mjs", "problem-digest.mjs", "deploy-succeeded.mjs"];
   const problems = [];
   fs.readdirSync(path.join(projectRoot, "netlify/functions")).forEach(function (fileName) {
     if (publicEndpoints.includes(fileName)) {
@@ -85,7 +86,7 @@ test("the accounts, problems and alpha request endpoints are admins only", funct
 });
 
 test("every function records its failures in the problem log", function () {
-  const loggedSeparately = ["client-problem.mjs", "weekly-health.mjs", "local-session.mjs", "deploy-succeeded.mjs"];
+  const loggedSeparately = ["client-problem.mjs", "local-session.mjs", "deploy-succeeded.mjs"];
   const problems = [];
   fs.readdirSync(path.join(projectRoot, "netlify/functions")).forEach(function (fileName) {
     if (loggedSeparately.includes(fileName)) {

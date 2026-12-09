@@ -1,14 +1,14 @@
-// The weekly health email, Monday mornings (netlify/functions/weekly-health.mjs): how alpha
-// requests and invites went last week, and every problem from the problem log, so a slow leak
-// shows up even when no single problem was loud enough to notice.
+// The weekly health summary: how alpha requests and invites went last week, and every problem
+// from the problem log, so a slow leak shows up even when no single problem was loud enough to
+// notice. It's part of Monday's daily problem email: problem-digest.mjs hands it to the uptime
+// monitor, which sends it.
 //
 // Invites approved more than STUCK_AFTER_DAYS days ago whose account was never set up are listed
 // by name: it usually means the invite email didn't arrive (the reason this email exists).
 
 import { getAdminDocument } from "./storage.mjs";
-import { listProblems, alertAddress, deleteOldFixedProblems } from "./problems.mjs";
+import { listProblems, deleteOldFixedProblems } from "./problems.mjs";
 import { stuckInvites } from "./alpha-requests.mjs";
-import { sendEmail } from "./zoho-mail.mjs";
 
 const WEEK_MILLISECONDS = 7 * 24 * 60 * 60 * 1000;
 export const STUCK_AFTER_DAYS = 2;
@@ -85,10 +85,9 @@ export function weeklyHealthEmail(health) {
   };
 }
 
-export async function sendWeeklyHealthEmail(now) {
-  const nowMilliseconds = now || Date.now();
-  await deleteOldFixedProblems(nowMilliseconds);
+// The summary as of now (milliseconds), with fixed problems older than 90 days cleared out first.
+export async function currentWeeklyHealth(now) {
+  await deleteOldFixedProblems(now);
   const requestList = await getAdminDocument("alpha-requests", { requests: [] });
-  const message = weeklyHealthEmail(measureWeeklyHealth(requestList, await listProblems(), nowMilliseconds));
-  return sendEmail(alertAddress(), message.subject, message.body);
+  return weeklyHealthEmail(measureWeeklyHealth(requestList, await listProblems(), now));
 }
