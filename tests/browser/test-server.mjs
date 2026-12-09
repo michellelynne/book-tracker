@@ -30,7 +30,10 @@ function readBody(request) {
 
 // What each API path does with the library. Paths not listed answer {}.
 const apiHandlers = {
-  "local-session": function () {
+  "local-session": function (library, body, alphaRequests, serverState) {
+    if (serverState.pretendLive) {
+      return {};
+    }
     return { localTest: true, email: "reader@example.com" };
   },
   library: function (library) {
@@ -92,7 +95,10 @@ const apiHandlers = {
     const doneKeys = partial ? seriesKeys.slice(0, Math.max(0, seriesKeys.length - 3)) : seriesKeys;
     return { booksAdded: (body.books || []).length, seriesAdded: doneKeys.length, seriesRemaining: seriesKeys.length - doneKeys.length, doneKeys: doneKeys, partial: partial, totalBooks: library.books.length };
   },
-  "find-series": function () {
+  "find-series": function (library, body, alphaRequests, serverState) {
+    if (serverState.findSeriesFails) {
+      return { statusCode: 503, error: "Series lookup isn't available right now" };
+    }
     return { remaining: 0, processed: 0 };
   },
   "admin-stats": function () {
@@ -244,9 +250,20 @@ export async function startTestServer() {
       library = buildFakeLibrary();
       alphaRequests = sampleAlphaRequests();
       serverState.restoreCalls = 0;
+      serverState.findSeriesFails = false;
+      serverState.pretendLive = false;
       serverState.accounts = sampleAccounts();
       serverState.problems = sampleProblems();
       calls.length = 0;
+    },
+    // Series lookup answers 503, and one book still needs its series found, so the lookup runs.
+    failSeriesLookup: function () {
+      serverState.findSeriesFails = true;
+      library.books.push({ key: "unmatched-book", title: "A Book Not Looked Up", author: "New Author", isbns: [], formats: ["ebook"], lastDate: "2024-06-01" });
+    },
+    // The local sign-in is off, so the page uses the Netlify sign-in widget like the live site.
+    pretendLiveSite: function () {
+      serverState.pretendLive = true;
     },
     // A book that's in the world but in none of its smaller series is linked to the world's own
     // record, which then loads as an ordinary series (like Sartorias-deles).

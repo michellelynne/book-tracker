@@ -3,7 +3,12 @@
 import { parseReadingExport, IMPORT_SOURCES } from "./lib/reading-imports.js";
 import { normalizeTitle } from "./lib/book-keys.js";
 
-const identity = window.netlifyIdentity;
+// The Netlify sign-in widget. It loads from identity.netlify.com, which some ad and tracker
+// blockers stop. When it's missing, start() tries once more, then falls back to a stand-in that
+// explains what to do instead of breaking the page (see identityStandIn).
+let identity = window.netlifyIdentity || null;
+const IDENTITY_WIDGET_URL = "https://identity.netlify.com/v1/netlify-identity-widget.js";
+const IDENTITY_MISSING_MESSAGE = "Sign-in couldn't load. If you use an ad or tracker blocker, allow identity.netlify.com on this site, then reload the page.";
 
 const state = {
   user: null,
@@ -1018,6 +1023,11 @@ function rememberVisitor(kind) {
 
 // Signed out: returning readers get Sign in first; everyone else gets the alpha form.
 function signedOutView() {
+  const notice = state.identityMissing ? '<p class="form-error sign-in-missing" role="alert">' + escapeHtml(IDENTITY_MISSING_MESSAGE) + "</p>" : "";
+  return notice + signedOutPage();
+}
+
+function signedOutPage() {
   const visitor = state.showAlphaForm ? "" : rememberedVisitor();
   if (visitor === "account") {
     return (
@@ -3520,7 +3530,12 @@ async function runSeriesLookup() {
     await loadLibrary();
     showToast("Series lookup finished");
   } catch (error) {
-    setProgress(0, error.message);
+    // Stop first, so the banner switches from "running" to a message with a Dismiss button.
+    state.lookupRunning = false;
+    const message = "Your books are saved, but finding their series didn't work this time (" + error.message + "). It will try again the next time you open Sequel Keeper.";
+    state.lookupStatus = { fraction: 0, message: message, running: false };
+    updateLookupBanner();
+    setProgress(0, message);
   } finally {
     state.lookupRunning = false;
   }
@@ -3558,38 +3573,74 @@ document.getElementById("accountButton").onclick = function () {
   }
 };
 
-identity.on("init", function (user) {
-  state.user = user;
-  if (user) {
+function wireIdentity() {
+  identity.on("init", function (user) {
+    state.user = user;
+    if (user) {
+      rememberVisitor("account");
+    }
+    updateAccountRow();
+    render();
+    if (user) {
+      openLibrary();
+    }
+  });
+  identity.on("login", function (user) {
+    state.user = user;
     rememberVisitor("account");
-  }
-  updateAccountRow();
-  render();
-  if (user) {
+    state.showAlphaForm = false;
+    identity.close();
+    updateAccountRow();
     openLibrary();
-  }
-});
-identity.on("login", function (user) {
-  state.user = user;
-  rememberVisitor("account");
-  state.showAlphaForm = false;
-  identity.close();
-  updateAccountRow();
-  openLibrary();
-});
-identity.on("error", function (error) {
-  const message = String((error && error.message) || error || "");
-  if (/not confirmed|invalid|no user|not found|signups not allowed/i.test(message)) {
-    showToast("Can't sign in yet? Open your invite email from info@michellebrenner.com and choose your password first. If you haven't been invited, ask to join the alpha.");
-  }
-});
-identity.on("logout", function () {
-  state.user = null;
-  state.books = [];
-  state.series = {};
-  updateAccountRow();
-  render();
-});
+  });
+  identity.on("error", function (error) {
+    const message = String((error && error.message) || error || "");
+    if (/not confirmed|invalid|no user|not found|signups not allowed/i.test(message)) {
+      showToast("Can't sign in yet? Open your invite email from info@michellebrenner.com and choose your password first. If you haven't been invited, ask to join the alpha.");
+    }
+  });
+  identity.on("logout", function () {
+    state.user = null;
+    state.books = [];
+    state.series = {};
+    updateAccountRow();
+    render();
+  });
+}
+
+// Loads the sign-in widget again if the first try was blocked. Gives up after a few seconds.
+function loadIdentityWidget() {
+  return new Promise(function (resolve) {
+    const script = document.createElement("script");
+    script.src = IDENTITY_WIDGET_URL;
+    const timer = setTimeout(function () {
+      resolve(window.netlifyIdentity || null);
+    }, 6000);
+    script.onload = function () {
+      clearTimeout(timer);
+      resolve(window.netlifyIdentity || null);
+    };
+    script.onerror = function () {
+      clearTimeout(timer);
+      resolve(null);
+    };
+    document.head.appendChild(script);
+  });
+}
+
+// Used when the widget can't load: the page still works signed out, and Sign in explains why
+// it can't open instead of throwing an error.
+function identityStandIn() {
+  return {
+    on: function () {},
+    init: function () {},
+    close: function () {},
+    logout: function () {},
+    open: function () {
+      showToast(IDENTITY_MISSING_MESSAGE);
+    }
+  };
+}
 // Loads the reader's library, then picks up any series lookup that was interrupted.
 async function openLibrary() {
   try {
@@ -3631,7 +3682,28 @@ async function start() {
       return;
     }
   }
+  if (!identity) {
+    identity = await loadIdentityWidget();
+  }
+  if (!identity) {
+    identity = identityStandIn();
+    state.identityMissing = true;
+    render();
+    reportMissingIdentity();
+  }
+  wireIdentity();
   identity.init();
+}
+
+// Lets the problem log know sign-in was blocked for someone (once per visit).
+function reportMissingIdentity() {
+  fetch("/api/client-problem", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kind: "script-error", message: "The sign-in widget didn't load (blocked or offline)", page: window.location.pathname, details: "", browser: navigator.userAgent })
+  }).catch(function () {
+    // Nowhere left to report it.
+  });
 }
 
 start();

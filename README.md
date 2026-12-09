@@ -75,7 +75,7 @@ its own, from info@michellebrenner.com through Zoho Mail, the same way missingci
 Settings (Project configuration > Environment variables), the same values as missing-cipher:
 `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN`, `ZOHO_MAIL_ACCOUNT_ID`, and
 optionally `ZOHO_MAIL_FROM`, `ZOHO_ACCOUNTS_URL`, `ZOHO_MAIL_API_URL`, and `ALERT_EMAIL` (where
-alerts go; defaults to `APP_CONTACT`, then info@michellebrenner.com).
+alerts go; defaults to the email address inside `APP_CONTACT`, then info@michellebrenner.com).
 
 ## Changing how often the scheduled check runs
 
