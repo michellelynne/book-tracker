@@ -114,14 +114,15 @@ async function linkThroughMemberships(membership, hardcoverBookId) {
   if (!candidates.length) {
     return { standalone: true, hardcoverBookId: hardcoverBookId, checkedAt: new Date().toISOString() };
   }
-  // A series listed under a translation's name in another script (死亡之門 for The Death Gate
-  // Cycle) is a copy of the English one; never shelve a book there when a Latin-named series exists.
+  // Series only named in another alphabet are a translation's series (or a mistake, like
+  // Alchemised listed in a Ukrainian series): a book only found there is shelved as a standalone.
   const latinCandidates = candidates.filter(function (candidate) {
     return LATIN_NAME.test(candidate.record.name || "");
   });
-  if (latinCandidates.length && latinCandidates.length < candidates.length) {
-    candidates.splice(0, candidates.length, ...latinCandidates);
+  if (!latinCandidates.length) {
+    return { standalone: true, hardcoverBookId: hardcoverBookId, checkedAt: new Date().toISOString() };
   }
+  candidates.splice(0, candidates.length, ...latinCandidates);
   candidates.sort(function (firstCandidate, secondCandidate) {
     return firstCandidate.record.books.length - secondCandidate.record.books.length;
   });

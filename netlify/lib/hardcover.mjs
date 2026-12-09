@@ -28,7 +28,19 @@ function authorizationHeader() {
   return token.toLowerCase().startsWith("bearer ") ? token : "Bearer " + token;
 }
 
+// Hardcover allows 60 requests a minute but only a burst of 10 at once, so requests are also
+// spaced a little over a second apart instead of sent in a rush.
+const MINIMUM_SPACING_MILLISECONDS = 1050;
+let lastRequestAt = 0;
+
 async function waitForRateLimit() {
+  const spacingWait = lastRequestAt + MINIMUM_SPACING_MILLISECONDS - Date.now();
+  if (spacingWait > 0) {
+    await new Promise(function (resolve) {
+      setTimeout(resolve, spacingWait);
+    });
+  }
+  lastRequestAt = Date.now();
   const oneMinuteAgo = Date.now() - 60000;
   requestTimestamps = requestTimestamps.filter(function (timestamp) {
     return timestamp > oneMinuteAgo;
@@ -170,6 +182,7 @@ const BOOKS_IN_LANGUAGE = `
   query BooksInLanguage($bookIds: [Int!], $languageCode: String!) {
     editions(where: { book_id: { _in: $bookIds }, language: { code2: { _eq: $languageCode } } }) {
       book_id
+      title
       asin
       isbn_13
     }
@@ -228,6 +241,22 @@ const BOOK_READER_COUNTS = `
 
 const LATIN_TITLE = /^[\p{Script=Latin}\p{N}\p{P}\p{S}\s]+$/u;
 
+// The title most English editions share. Foreign-looking titles only count when there's no other.
+// Ties go to the shorter title, which leaves off edition notes like "Clothbound Edition".
+export function bestEditionTitle(editionTitles) {
+  const englishLooking = editionTitles.filter(function (title) {
+    return !looksNonEnglish(title);
+  });
+  const pool = englishLooking.length ? englishLooking : editionTitles;
+  const counts = {};
+  pool.forEach(function (title) {
+    counts[title] = (counts[title] || 0) + 1;
+  });
+  return Object.keys(counts).sort(function (firstTitle, secondTitle) {
+    return counts[secondTitle] - counts[firstTitle] || firstTitle.length - secondTitle.length;
+  })[0];
+}
+
 // Which of these books have an edition in the preferred language. Returns null when Hardcover
 // can't answer, so callers fall back to checking the title's alphabet.
 export async function booksInPreferredLanguage(bookIds) {
@@ -236,8 +265,15 @@ export async function booksInPreferredLanguage(bookIds) {
     const englishBookIds = new Set();
     const asins = {};
     const isbns = {};
+    const titles = {};
     (result.editions || []).forEach(function (edition) {
       englishBookIds.add(edition.book_id);
+      // The English edition's title. A book's own title on Hardcover is often the original
+      // language's ("Der Schrecksenmeister"), even when it has English editions.
+      const editionTitle = String(edition.title || "").trim();
+      if (editionTitle) {
+        titles[edition.book_id] = (titles[edition.book_id] || []).concat([editionTitle]);
+      }
       // Kindle editions have ASINs starting with B0; prefer those for "buy on Kindle" links.
       const asin = String(edition.asin || "").trim().toUpperCase();
       if (/^B0[A-Z0-9]{8}$/.test(asin) && !asins[edition.book_id]) {
@@ -251,6 +287,13 @@ export async function booksInPreferredLanguage(bookIds) {
     });
     englishBookIds.asins = asins;
     englishBookIds.isbns = isbns;
+    // One title per book: the English editions' most common title, skipping ones that look
+    // foreign ("Royal Assassin" over "Royal Assassin Clothbound Edition"; "The Midnight Library"
+    // over an "English" edition still titled "Keskiyön kirjasto").
+    englishBookIds.titles = {};
+    Object.keys(titles).forEach(function (bookId) {
+      englishBookIds.titles[bookId] = bestEditionTitle(titles[bookId]);
+    });
     return englishBookIds;
   } catch (error) {
     console.warn("Language check failed, falling back to the title's alphabet: " + error.message);
@@ -268,6 +311,62 @@ async function readerCounts(bookIds) {
     return counts;
   } catch (error) {
     return {};
+  }
+}
+
+// ---------- Open Library: English titles Hardcover doesn't have ----------
+
+// Words and letters that mark a title as probably not English ("Der Schrecksenmeister",
+// "Keskiyön kirjasto", "Les Cités des Anciens"). Only used to decide when to double-check a
+// title with Open Library, so a false alarm costs one lookup, not a wrong title.
+const FOREIGN_WORDS = /(?:^|[\s:,.(])(der|das|und|ein|eine|les|des|une|du|aux|el|los|las|una|del|il|gli|della|het|een|och|och|tome|band|livre|libro|teil|partie|intégrale|volumen)(?=$|[\s:,.)])/i;
+const FOREIGN_LETTERS = /[äöüßàâçèêëîïôûùœæñãõåøæ¿¡]/i;
+
+export function looksNonEnglish(title) {
+  const text = String(title || "");
+  return FOREIGN_WORDS.test(text) || FOREIGN_LETTERS.test(text);
+}
+
+const OPEN_LIBRARY = "https://openlibrary.org";
+
+// Looks up the English edition of a book on Open Library, for books Hardcover only has in
+// another language. Returns { title, isbn } for an English edition, { otherLanguagesOnly: true }
+// when Open Library knows the book but not in English, or null when it doesn't know the book
+// (often a new or announced one). Never throws.
+export async function openLibraryEnglishEdition(title, author) {
+  try {
+    const searchUrl = OPEN_LIBRARY + "/search.json?" + new URLSearchParams({ title: title, author: author || "", fields: "key,language", limit: "3" });
+    const searchResponse = await fetch(searchUrl, { headers: { "User-Agent": process.env.APP_CONTACT || "book-tracker" } });
+    if (!searchResponse.ok) {
+      return null;
+    }
+    const search = await searchResponse.json();
+    const knownWorks = (search.docs || []).filter(function (doc) {
+      return Array.isArray(doc.language) && doc.language.length && doc.key;
+    });
+    const work = knownWorks.find(function (doc) {
+      return doc.language.includes("eng");
+    });
+    if (!work) {
+      return knownWorks.length ? { otherLanguagesOnly: true } : null;
+    }
+    const editionsResponse = await fetch(OPEN_LIBRARY + work.key + "/editions.json?limit=50", { headers: { "User-Agent": process.env.APP_CONTACT || "book-tracker" } });
+    if (!editionsResponse.ok) {
+      return null;
+    }
+    const editions = await editionsResponse.json();
+    const english = (editions.entries || []).find(function (edition) {
+      return (edition.languages || []).some(function (language) {
+        return language.key === "/languages/eng";
+      }) && edition.title;
+    });
+    if (!english) {
+      return { otherLanguagesOnly: true };
+    }
+    return { title: String(english.title).trim(), isbn: (english.isbn_13 || [])[0] || null };
+  } catch (error) {
+    console.warn("Open Library lookup failed for " + title + ": " + error.message);
+    return null;
   }
 }
 
@@ -301,27 +400,18 @@ export async function fetchSeries(seriesId) {
     }
   });
   const inLanguage = allBookIds.length ? await booksInPreferredLanguage(allBookIds) : null;
-  const languageKnown = Boolean(inLanguage && inLanguage.size);
   const counts = hasDuplicates ? await readerCounts(allBookIds) : {};
   const withAudiobook = allBookIds.length ? await booksWithAudiobook(allBookIds) : null;
   const covers = allBookIds.length ? await bookCovers(allBookIds) : {};
 
   const booksByPosition = {};
-  Object.keys(candidatesByPosition).forEach(function (position) {
-    const candidates = candidatesByPosition[position].filter(function (book) {
-      if (languageKnown) {
-        return inLanguage.has(book.id);
-      }
-      return LATIN_TITLE.test(book.title || "");
-    });
-    if (!candidates.length) {
-      return;
-    }
-    candidates.sort(function (firstBook, secondBook) {
-      return (counts[secondBook.id] || 0) - (counts[firstBook.id] || 0);
-    });
-    const book = candidates[0];
-    booksByPosition[position] = {
+  const author = series.author ? series.author.name : "";
+  // Open Library is only asked about a few books per series, so a long untranslated series
+  // doesn't slow a refresh down.
+  const MOST_OPEN_LIBRARY_LOOKUPS = 12;
+  let openLibraryLookups = 0;
+  const bookRecord = function (book, position, overrides) {
+    return Object.assign({
       position: Number(position),
       title: book.title,
       releaseDate: book.release_date || null,
@@ -332,8 +422,58 @@ export async function fetchSeries(seriesId) {
       isbn: inLanguage && inLanguage.isbns ? inLanguage.isbns[book.id] || null : null,
       genres: topTags(book.cached_tags, "Genre", 4),
       description: (book.description || "").slice(0, 1500)
-    };
-  });
+    }, overrides || {});
+  };
+  for (const position of Object.keys(candidatesByPosition)) {
+    const allCandidates = candidatesByPosition[position].slice().sort(function (firstBook, secondBook) {
+      return (counts[secondBook.id] || 0) - (counts[firstBook.id] || 0);
+    });
+    // Hardcover couldn't answer the language question: keep titles in the Latin alphabet.
+    if (!inLanguage) {
+      const latin = allCandidates.filter(function (book) {
+        return LATIN_TITLE.test(book.title || "");
+      });
+      if (latin.length) {
+        booksByPosition[position] = bookRecord(latin[0], position);
+      }
+      continue;
+    }
+    const english = allCandidates.filter(function (book) {
+      return inLanguage.has(book.id);
+    });
+    if (english.length) {
+      const book = english[0];
+      const englishTitle = (inLanguage.titles && inLanguage.titles[book.id]) || book.title;
+      // Some "English" editions on Hardcover still carry the original title. When a title looks
+      // foreign, Open Library gets a say.
+      if (looksNonEnglish(englishTitle) && openLibraryLookups < MOST_OPEN_LIBRARY_LOOKUPS) {
+        openLibraryLookups = openLibraryLookups + 1;
+        const checked = await openLibraryEnglishEdition(englishTitle, author);
+        if (checked && checked.title && checked.title !== englishTitle) {
+          booksByPosition[position] = bookRecord(book, position, { title: checked.title, isbn: (inLanguage.isbns && inLanguage.isbns[book.id]) || checked.isbn || null, titleSource: "openlibrary" });
+          continue;
+        }
+      }
+      // Every English edition is titled in another language and Open Library had nothing better:
+      // treat it like a book with no English edition.
+      booksByPosition[position] = bookRecord(book, position, looksNonEnglish(englishTitle) ? { title: englishTitle, notEnglish: true } : { title: englishTitle });
+      continue;
+    }
+    // No English edition on Hardcover: try Open Library. If it has none either, the book is kept
+    // but marked, and the app shows it only if your own import has it (using your import's title).
+    const original = allCandidates[0];
+    openLibraryLookups = openLibraryLookups + 1;
+    const openLibrary = openLibraryLookups <= MOST_OPEN_LIBRARY_LOOKUPS ? await openLibraryEnglishEdition(original.title, author) : null;
+    if (openLibrary && openLibrary.title) {
+      booksByPosition[position] = bookRecord(original, position, { title: openLibrary.title, isbn: openLibrary.isbn || null, titleSource: "openlibrary" });
+    } else if ((openLibrary && openLibrary.otherLanguagesOnly) || !LATIN_TITLE.test(original.title || "")) {
+      booksByPosition[position] = bookRecord(original, position, { notEnglish: true });
+    } else {
+      // Nobody knows the book in any language yet: usually a new or announced English book
+      // ("Untitled book about Kel and her Squire"), so it stays.
+      booksByPosition[position] = bookRecord(original, position);
+    }
+  }
   const books = Object.values(booksByPosition).sort(function (firstBook, secondBook) {
     return firstBook.position - secondBook.position;
   });
@@ -342,7 +482,7 @@ export async function fetchSeries(seriesId) {
     source: "hardcover",
     sourceId: series.id,
     name: series.name,
-    author: series.author ? series.author.name : "",
+    author: author,
     status: series.is_completed ? "complete" : "ongoing",
     books: books,
     genres: seriesGenres(books),

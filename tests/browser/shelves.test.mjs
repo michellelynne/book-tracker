@@ -187,3 +187,24 @@ test("a copy of a series under a translated name is merged into the English seri
     assert.ok(await page.$eval(tideSpine, (spine) => spine.classList.contains("read")), "your book shows as read in the English series");
   });
 });
+
+test("books only available in another language: yours show with your import's title, the rest are left off", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.addUntranslatedBooks();
+    await openApp(page, suite);
+    const zephyrTitles = await page.$$eval('.spine[data-open-series="hardcover-103"] .visually-hidden', (labels) => labels.map((label) => label.textContent));
+    assert.ok(zephyrTitles.some((title) => title.startsWith("Zephyr in the Deep")), "your book shows with your title");
+    assert.ok(!zephyrTitles.some((title) => /Zéphyr/.test(title)), "no French titles on the shelf");
+    assert.equal(zephyrTitles.length, 4, "the untranslated book you don't have is left off");
+  });
+});
+
+test("a book only listed in a series named in another alphabet shows as a standalone", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.addUntranslatedBooks();
+    await openApp(page, suite);
+    const plates = await page.$$eval(".cubby .plate-name", (names) => names.map((name) => name.textContent.trim()));
+    assert.ok(!plates.includes("Вигнанець"));
+    assert.match(await page.textContent(".standalones"), /1 books|Standalones/);
+  });
+});
