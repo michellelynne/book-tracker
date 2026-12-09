@@ -529,19 +529,55 @@ export async function fetchBookMemberships(bookIds) {
   return memberships;
 }
 
+// What's wrong with how the token was pasted, if anything (never the value itself).
+export function hardcoverTokenShapeProblem(rawValue) {
+  const trimmed = String(rawValue || "").trim();
+  if (/^["']|["']$/.test(trimmed)) {
+    return "The token has quote marks around it. Paste it without the quotes.";
+  }
+  const withoutBearer = trimmed.replace(/^bearer\s+/i, "");
+  if (/\s/.test(withoutBearer)) {
+    return "The token has a space or line break inside it. Paste it as one line.";
+  }
+  if (withoutBearer.split(".").length !== 3) {
+    return "The token doesn't look like a Hardcover API token (those are long and have two dots in them). Copy it again from hardcover.app.";
+  }
+  return null;
+}
+
 // For the settings check: does Hardcover accept this site's token? One small request.
 export async function checkHardcoverToken() {
   if (!hardcoverConfigured()) {
     return { ok: false, detail: "HARDCOVER_TOKEN isn't set, so no series can be found." };
   }
+  const shapeProblem = hardcoverTokenShapeProblem(process.env.HARDCOVER_TOKEN);
   try {
-    const data = await runQuery("query { me { id } }", {});
-    const me = Array.isArray(data.me) ? data.me[0] : data.me;
-    if (!me || !me.id) {
-      return { ok: false, detail: "Hardcover didn't recognize the token. Copy it again from hardcover.app (Account settings, Hardcover API)." };
+    await waitForRateLimit();
+    const response = await fetch(HARDCOVER_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", authorization: authorizationHeader(), "User-Agent": process.env.APP_CONTACT || "book-tracker" },
+      body: JSON.stringify({ query: "query { me { id } }" })
+    });
+    const text = await response.text().catch(function () {
+      return "";
+    });
+    let payload = {};
+    try {
+      payload = JSON.parse(text);
+    } catch (parseError) {
+      payload = {};
     }
-    return { ok: true, detail: "Hardcover accepted the token." };
+    const me = payload.data ? (Array.isArray(payload.data.me) ? payload.data.me[0] : payload.data.me) : null;
+    if (response.ok && me && me.id) {
+      return { ok: true, detail: "Hardcover accepted the token." };
+    }
+    const answer = (payload.errors && payload.errors[0] && payload.errors[0].message) || payload.error || text.replace(/\s+/g, " ").slice(0, 160) || "no details";
+    return {
+      ok: false,
+      detail: "Hardcover answered " + response.status + " (" + answer + "). " +
+        (shapeProblem || "Copy the token again from hardcover.app (Account settings, Hardcover API); tokens there expire after a year.")
+    };
   } catch (error) {
-    return { ok: false, detail: error.message + ". Copy the token again from hardcover.app (Account settings, Hardcover API)." };
+    return { ok: false, detail: "Couldn't reach Hardcover: " + error.message + "." };
   }
 }

@@ -152,3 +152,18 @@ test("the admin page can read the last check and run a new one, and only admins 
   const reader = { clientContext: { user: { sub: "reader-1", app_metadata: {} } } };
   assert.equal((await adminHealth({ httpMethod: "GET" }, reader)).statusCode, 403);
 });
+
+test("the check says what's wrong with how the token was pasted, without showing it", async function () {
+  const { hardcoverTokenShapeProblem } = await import("../netlify/lib/hardcover.mjs");
+  assert.equal(hardcoverTokenShapeProblem("aaa.bbb.ccc"), null);
+  assert.equal(hardcoverTokenShapeProblem("Bearer aaa.bbb.ccc"), null, "a Bearer prefix is fine");
+  assert.match(hardcoverTokenShapeProblem('"aaa.bbb.ccc"'), /quote marks/);
+  assert.match(hardcoverTokenShapeProblem("aaa.bbb\nccc"), /space or line break/);
+  assert.match(hardcoverTokenShapeProblem("not-a-token"), /doesn't look like a Hardcover API token/);
+  fake.hardcoverAccepts = false;
+  process.env.HARDCOVER_TOKEN = '"secret.token.value"';
+  const result = await checkSettings();
+  assert.match(result.checks[0].detail, /Hardcover answered 401 \(invalid token\)/);
+  assert.match(result.checks[0].detail, /quote marks/);
+  assert.doesNotMatch(result.checks[0].detail, /secret\.token\.value/);
+});
