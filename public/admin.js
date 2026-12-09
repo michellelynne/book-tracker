@@ -358,6 +358,54 @@ async function loadProblems() {
   });
 }
 
+/* ---------- Settings check ---------- */
+
+function settingsCheckHtml(check, running) {
+  let body;
+  if (running) {
+    body = '<p role="status">Checking...</p>';
+  } else if (!check) {
+    body = "<p>No check yet. It runs after every deploy, or run it now.</p>";
+  } else {
+    const rows = check.checks.map(function (item) {
+      return (
+        '<li class="request-row"><div class="request-who"><strong>' + escapeHtml(item.name) + "</strong>: " +
+        (item.ok ? "Working" : '<strong class="warning-text">Needs attention</strong>') + "</div>" +
+        '<div class="request-meta">' + escapeHtml(item.detail) + "</div></li>"
+      );
+    }).join("");
+    body =
+      "<p>" + (check.allOk ? "Everything works." : "Something needs attention.") + " Checked " + escapeHtml(new Date(check.checkedAt).toLocaleString()) +
+      (check.trigger ? ", " + escapeHtml(check.trigger) : "") + ".</p>" +
+      '<ul class="request-list">' + rows + "</ul>";
+  }
+  return (
+    '<section class="stat-section" id="settingsCheck"><h2>Settings check</h2>' +
+    '<p class="note" style="margin-top:0">Tests the Hardcover token, Zoho Mail and the other settings for real, without showing their values. Runs after every deploy and emails you if something is wrong.</p>' +
+    body +
+    '<div class="button-row" style="justify-content:flex-start"><button class="secondary" id="runSettingsCheck"' + (running ? " disabled" : "") + ">Run the check now</button></div>" +
+    "</section>"
+  );
+}
+
+async function loadSettingsCheck(runNow) {
+  if (runNow) {
+    placeSection("settingsCheck", settingsCheckHtml(null, true), null);
+  }
+  const response = await fetch("/api/admin-health", { method: runNow ? "POST" : "GET", headers: adminHeaders(false) });
+  if (!response.ok) {
+    return;
+  }
+  const payload = await response.json();
+  placeSection("settingsCheck", settingsCheckHtml(payload.check, false), null);
+  document.getElementById("runSettingsCheck").onclick = function () {
+    loadSettingsCheck(true);
+  };
+  if (runNow) {
+    loadProblems();
+  }
+}
+
 async function loadStats(token) {
   const response = await fetch("/api/admin-stats", {
     headers: token ? { Authorization: "Bearer " + token } : {}
@@ -377,6 +425,7 @@ async function loadStats(token) {
   await loadRequests();
   await loadAccounts();
   await loadProblems();
+  await loadSettingsCheck(false);
   if (window.location.hash === "#problems" || window.location.hash === "#accounts") {
     const target = document.getElementById(window.location.hash.slice(1));
     if (target) {

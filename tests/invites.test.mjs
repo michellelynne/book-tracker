@@ -6,7 +6,7 @@ import { test, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { useMemoryStorageForTests, getAdminDocument, saveAdminDocument } from "../netlify/lib/storage.mjs";
 import { forgetZohoTokenForTests } from "../netlify/lib/zoho-mail.mjs";
-import { recordProblem, listProblems, markProblemFixed, withProblemLog, shortEmail } from "../netlify/lib/problems.mjs";
+import { recordProblem, listProblems, markProblemFixed, withProblemLog, shortEmail, alertAddress } from "../netlify/lib/problems.mjs";
 import { createSetupLink, readSetupLink, LINK_LIFETIME_DAYS } from "../netlify/lib/account-setup.mjs";
 import { measureWeeklyHealth, weeklyHealthEmail } from "../netlify/lib/weekly-health.mjs";
 import { handler as alphaRequests } from "../netlify/functions/alpha-requests.mjs";
@@ -349,4 +349,33 @@ test("logs shorten email addresses", function () {
   assert.equal(shortEmail("caryndi@gmail.com"), "c***@gmail.com");
   assert.equal(shortEmail(""), "");
   assert.equal(shortEmail("nonsense"), "***");
+});
+
+test("alerts go to a real address, even when APP_CONTACT is Hardcover's label text", async function () {
+  const savedContact = process.env.APP_CONTACT;
+  try {
+    process.env.APP_CONTACT = "book-tracker (owner@example.com)";
+    assert.equal(alertAddress(), "owner@example.com");
+    process.env.APP_CONTACT = "book-tracker";
+    assert.equal(alertAddress(), "info@michellebrenner.com", "no address in it: the default");
+    process.env.ALERT_EMAIL = "alerts@example.com";
+    assert.equal(alertAddress(), "alerts@example.com", "ALERT_EMAIL wins");
+    delete process.env.ALERT_EMAIL;
+
+    process.env.APP_CONTACT = "book-tracker (owner@example.com)";
+    const missingToken = withProblemLog("find-series", async function () {
+      return { statusCode: 503, body: JSON.stringify({ error: "Series lookup isn't available right now", adminDetail: "HARDCOVER_TOKEN isn't set in Netlify" }) };
+    });
+    await missingToken({}, {});
+    assert.equal(fake.emails.length, 1, "the missing setting is emailed");
+    assert.equal(fake.emails[0].toAddress, "owner@example.com");
+    assert.match(fake.emails[0].content, /HARDCOVER_TOKEN isn't set in Netlify/, "the alert says how to fix it");
+  } finally {
+    if (savedContact === undefined) {
+      delete process.env.APP_CONTACT;
+    } else {
+      process.env.APP_CONTACT = savedContact;
+    }
+    delete process.env.ALERT_EMAIL;
+  }
 });

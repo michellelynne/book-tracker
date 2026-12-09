@@ -24,7 +24,8 @@ export const handler = withProblemLog("find-series", async function (event, cont
     return jsonResponse(401, { error: "Please sign in" });
   }
   if (!hardcoverConfigured()) {
-    return jsonResponse(503, { error: "Series lookup isn't set up yet: add HARDCOVER_TOKEN in Netlify." });
+    // Readers see the plain message; the problem log and alert get the fix (see withProblemLog).
+    return jsonResponse(503, { error: "Series lookup isn't available right now", adminDetail: "HARDCOVER_TOKEN isn't set in Netlify (Project configuration > Environment variables), so no series can be looked up." });
   }
   connectStorage(event);
 

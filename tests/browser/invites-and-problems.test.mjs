@@ -106,3 +106,17 @@ test("the problem log lists open problems and marks them fixed", async function 
     assert.match(await page.textContent("#problems"), /Fixed \(1\)/);
   });
 });
+
+test("the settings check shows what needs attention and can be run again", async function (context) {
+  await withPage(suite, context, DESKTOP, async function (page) {
+    await page.goto(suite.server.url + "/admin.html");
+    await page.waitForSelector("#settingsCheck .request-row");
+    const before = await page.textContent("#settingsCheck");
+    assert.match(before, /Something needs attention/);
+    assert.match(before, /HARDCOVER_TOKEN isn't set/);
+    assert.match(before, /after a production main deploy/);
+    await page.click("#runSettingsCheck");
+    await page.waitForFunction(() => /Everything works/.test(document.getElementById("settingsCheck").textContent));
+    assert.equal(suite.server.callsTo("admin-health").length, 2, "one read, then one run");
+  });
+});

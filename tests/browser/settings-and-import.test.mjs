@@ -128,3 +128,42 @@ test("Settings has a Sign out button", async function (context) {
     await page.waitForSelector("#signInCta");
   });
 });
+
+test("when finding series fails after a StoryGraph import, the banner says so and can be dismissed", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    await openApp(page, suite);
+    suite.server.failSeriesLookup();
+    await page.click("#openImport");
+    const [fileChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.click('[data-import-source="storygraph"]')
+    ]);
+    await fileChooser.setFiles(path.join(fixturesFolder, "storygraph_export.csv"));
+    await waitForCall(suite, "find-series");
+    await page.waitForFunction(() => /Your books are saved/.test(document.getElementById("statusLine").textContent));
+    await page.click("#sheetX");
+    await page.waitForSelector("#lookupBanner #dismissLookup");
+    const bannerText = await page.textContent("#lookupBanner");
+    assert.match(bannerText, /Your books are saved, but finding their series didn't work this time/);
+    assert.doesNotMatch(bannerText, /You can keep browsing/, "the banner no longer says it's still working");
+    assert.doesNotMatch(bannerText, /HARDCOVER_TOKEN/, "readers don't see the setting's name");
+    await page.click("#dismissLookup");
+    assert.equal(await page.$("#lookupBanner"), null);
+  });
+});
+
+test("when the sign-in tool is blocked, the page explains it instead of breaking", async function (context) {
+  await withPage(suite, context, PHONE, async function (page) {
+    suite.server.pretendLiveSite();
+    // A blocker stops identity.netlify.com (registered after withPage's stand-in, so it wins).
+    await page.route("https://identity.netlify.com/**", function (route) {
+      return route.abort();
+    });
+    await page.goto(suite.server.url + "/");
+    await page.waitForSelector(".sign-in-missing", { timeout: 15000 });
+    assert.match(await page.textContent(".sign-in-missing"), /allow identity\.netlify\.com/);
+    await page.click("#signInCta");
+    await page.waitForFunction(() => /Sign-in couldn't load/.test(document.body.textContent));
+    await waitForCall(suite, "client-problem");
+  });
+});

@@ -9,13 +9,15 @@
 import { connectStorage, getSeries, saveSeries, getWatchedSeries, appendChanges } from "../lib/storage.mjs";
 import { hardcoverConfigured, fetchSeries } from "../lib/hardcover.mjs";
 import { findSeriesChanges, indexSeriesBooks } from "../lib/series-lookup.mjs";
-import { withProblemLog } from "../lib/problems.mjs";
+import { withProblemLog, recordProblem } from "../lib/problems.mjs";
 
 const TIME_BUDGET_MILLISECONDS = 25000;
 
 export const handler = withProblemLog("scheduled-check", async function (event) {
   if (!hardcoverConfigured()) {
     console.log("Scheduled check skipped: HARDCOVER_TOKEN is not set");
+    connectStorage(event);
+    await recordProblem({ area: "series", title: "The scheduled series check can't run", details: "HARDCOVER_TOKEN isn't set in Netlify (Project configuration > Environment variables), so no new books are being found.", sameAs: "hardcover-token-missing-scheduled" });
     return { statusCode: 200 };
   }
   connectStorage(event);

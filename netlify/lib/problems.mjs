@@ -26,8 +26,16 @@ const MOST_DETAILS_LENGTH = 4000;
 const KEEP_FIXED_DAYS = 90;
 const SITE_ADDRESS = "https://sequel-keeper.netlify.app";
 
+// Where alert emails go: ALERT_EMAIL, else the email address inside APP_CONTACT (which is the
+// label Hardcover asks for, like "book-tracker (someone@example.com)", not a plain address),
+// else info@michellebrenner.com.
 export function alertAddress() {
-  return String(process.env.ALERT_EMAIL || process.env.APP_CONTACT || "info@michellebrenner.com").trim();
+  const explicit = String(process.env.ALERT_EMAIL || "").trim();
+  if (explicit) {
+    return explicit;
+  }
+  const fromContact = /[^\s<>()"']+@[^\s<>()"']+\.[A-Za-z]{2,}/.exec(String(process.env.APP_CONTACT || ""));
+  return fromContact ? fromContact[0] : "info@michellebrenner.com";
 }
 
 // "caryn@gmail.com" becomes "c***@gmail.com", for logs.
@@ -184,8 +192,11 @@ export function withProblemLog(functionName, handler) {
       const response = await handler(event, context);
       if (response && response.statusCode >= 500) {
         let errorText = "";
+        let adminDetail = "";
         try {
-          errorText = JSON.parse(response.body || "{}").error || "";
+          const parsedBody = JSON.parse(response.body || "{}");
+          errorText = parsedBody.error || "";
+          adminDetail = parsedBody.adminDetail || "";
         } catch (parseError) {
           errorText = String(response.body || "").slice(0, 300);
         }
@@ -193,7 +204,7 @@ export function withProblemLog(functionName, handler) {
         await recordProblem({
           area: "server",
           title: functionName + " answered " + response.statusCode + (errorText ? ": " + errorText.slice(0, 100) : ""),
-          details: errorText,
+          details: adminDetail ? errorText + "\n" + adminDetail : errorText,
           sameAs: "server|" + functionName + "|" + response.statusCode + "|" + errorText.slice(0, 100)
         });
       }
