@@ -40,13 +40,16 @@ beforeEach(function () {
     delete process.env[name];
   });
   Object.assign(process.env, GOOD_SETTINGS);
-  fake = { hardcoverAccepts: true, zohoAccepts: true, emails: [] };
+  fake = { hardcoverAccepts: true, hardcoverMissingScope: "", zohoAccepts: true, emails: [] };
   globalThis.fetch = async function (address, options) {
     const reply = function (status, payload) {
       return new Response(JSON.stringify(payload), { status: status, headers: { "Content-Type": "application/json" } });
     };
     if (address === "https://api.hardcover.app/v1/graphql") {
-      return fake.hardcoverAccepts ? reply(200, { data: { me: [{ id: 42 }] } }) : reply(401, { error: "invalid token" });
+      if (fake.hardcoverMissingScope) {
+        return reply(403, { error: "insufficient_scope", error_description: "Token lacks a required scope", scope: fake.hardcoverMissingScope });
+      }
+      return fake.hardcoverAccepts ? reply(200, { data: { books: [{ id: 1 }] } }) : reply(401, { error: "invalid token" });
     }
     if (address === "https://accounts.zoho.com/oauth/v2/token") {
       return fake.zohoAccepts ? reply(200, { access_token: "zoho-access", expires_in: 3600 }) : reply(400, { error: "invalid_client" });
@@ -158,6 +161,8 @@ test("the check says what's wrong with how the token was pasted, without showing
   const { hardcoverTokenShapeProblem } = await import("../netlify/lib/hardcover.mjs");
   assert.equal(hardcoverTokenShapeProblem("aaa.bbb.ccc"), null);
   assert.equal(hardcoverTokenShapeProblem("Bearer aaa.bbb.ccc"), null, "a Bearer prefix is fine");
+  assert.equal(hardcoverTokenShapeProblem("hc_pat_6abcdefghijklmnop"), null, "Hardcover's newer tokens have no dots");
+  assert.equal(hardcoverTokenShapeProblem("Bearer hc_pat_6abcdefghijklmnop"), null);
   assert.match(hardcoverTokenShapeProblem('"aaa.bbb.ccc"'), /quote marks/);
   assert.match(hardcoverTokenShapeProblem("aaa.bbb\nccc"), /space or line break/);
   assert.match(hardcoverTokenShapeProblem("not-a-token"), /doesn't look like a Hardcover API token/);
@@ -167,4 +172,13 @@ test("the check says what's wrong with how the token was pasted, without showing
   assert.match(result.checks[0].detail, /Hardcover answered 401 \(invalid token\)/);
   assert.match(result.checks[0].detail, /quote marks/);
   assert.doesNotMatch(result.checks[0].detail, /secret\.token\.value/);
+});
+
+test("a token missing a permission says which one to add", async function () {
+  process.env.HARDCOVER_TOKEN = "hc_pat_secretvalue";
+  fake.hardcoverMissingScope = "read:books";
+  const result = await checkSettings();
+  assert.deepEqual(failing(result), ["Hardcover (finding series)"]);
+  assert.match(result.checks[0].detail, /missing the "read:books" permission/);
+  assert.doesNotMatch(result.checks[0].detail, /secretvalue/);
 });

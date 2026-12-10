@@ -55,6 +55,27 @@ async function waitForRateLimit() {
   requestsMade = requestsMade + 1;
 }
 
+// Hardcover's newer tokens (hc_pat_...) only do what they were given permission for. A request
+// that needs a permission the token lacks gets a 403 with error "insufficient_scope" and the
+// missing permission in "scope". Returns that permission's name, or "" for any other answer.
+async function missingScopeFrom(response) {
+  if (response.status !== 403) {
+    return "";
+  }
+  const text = await response.text().catch(function () {
+    return "";
+  });
+  try {
+    const payload = JSON.parse(text);
+    if (payload.error === "insufficient_scope") {
+      return String(payload.scope || "unnamed");
+    }
+  } catch (parseError) {
+    return "";
+  }
+  return "";
+}
+
 async function runQuery(query, variables) {
   await waitForRateLimit();
   const response = await fetch(HARDCOVER_ENDPOINT, {
@@ -70,6 +91,10 @@ async function runQuery(query, variables) {
     throw new Error("Hardcover rate limit reached");
   }
   if (!response.ok) {
+    const missingScope = await missingScopeFrom(response);
+    if (missingScope) {
+      throw new Error("Hardcover refused the token: it's missing the \"" + missingScope + "\" permission. Make a new token with it on hardcover.app (Account settings, API).");
+    }
     throw new Error("Hardcover request failed with status " + response.status);
   }
   const payload = await response.json();
@@ -539,13 +564,18 @@ export function hardcoverTokenShapeProblem(rawValue) {
   if (/\s/.test(withoutBearer)) {
     return "The token has a space or line break inside it. Paste it as one line.";
   }
-  if (withoutBearer.split(".").length !== 3) {
-    return "The token doesn't look like a Hardcover API token (those are long and have two dots in them). Copy it again from hardcover.app.";
+  // Hardcover's tokens start with hc_pat_ now; ones made before that are long with two dots.
+  const isPersonalAccessToken = withoutBearer.startsWith("hc_pat_");
+  const isOlderToken = withoutBearer.split(".").length === 3;
+  if (!isPersonalAccessToken && !isOlderToken) {
+    return "The token doesn't look like a Hardcover API token (those start with hc_pat_, or are long with two dots in them). Copy it again from hardcover.app.";
   }
   return null;
 }
 
-// For the settings check: does Hardcover accept this site's token? One small request.
+// For the settings check: does Hardcover accept this site's token for the kind of lookup the
+// app does (public book facts)? One small request. It doesn't ask about the token's owner: the
+// app never needs that, and a token without that permission would fail for no reason.
 export async function checkHardcoverToken() {
   if (!hardcoverConfigured()) {
     return { ok: false, detail: "HARDCOVER_TOKEN isn't set, so no series can be found." };
@@ -556,8 +586,15 @@ export async function checkHardcoverToken() {
     const response = await fetch(HARDCOVER_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json", authorization: authorizationHeader(), "User-Agent": process.env.APP_CONTACT || "book-tracker" },
-      body: JSON.stringify({ query: "query { me { id } }" })
+      body: JSON.stringify({ query: "query CheckToken { books(limit: 1) { id } }" })
     });
+    const missingScope = await missingScopeFrom(response.clone());
+    if (missingScope) {
+      return {
+        ok: false,
+        detail: "Hardcover answered 403: the token is missing the \"" + missingScope + "\" permission. On hardcover.app (Account settings, API), make a new token with that permission and paste it in."
+      };
+    }
     const text = await response.text().catch(function () {
       return "";
     });
@@ -567,15 +604,15 @@ export async function checkHardcoverToken() {
     } catch (parseError) {
       payload = {};
     }
-    const me = payload.data ? (Array.isArray(payload.data.me) ? payload.data.me[0] : payload.data.me) : null;
-    if (response.ok && me && me.id) {
+    const hasErrors = Boolean(payload.errors && payload.errors.length);
+    if (response.ok && !hasErrors && payload.data && Array.isArray(payload.data.books)) {
       return { ok: true, detail: "Hardcover accepted the token." };
     }
     const answer = (payload.errors && payload.errors[0] && payload.errors[0].message) || payload.error || text.replace(/\s+/g, " ").slice(0, 160) || "no details";
     return {
       ok: false,
       detail: "Hardcover answered " + response.status + " (" + answer + "). " +
-        (shapeProblem || "Copy the token again from hardcover.app (Account settings, Hardcover API); tokens there expire after a year.")
+        (shapeProblem || "Copy the token again from hardcover.app (Account settings, API); tokens there expire after a year.")
     };
   } catch (error) {
     return { ok: false, detail: "Couldn't reach Hardcover: " + error.message + "." };
